@@ -27,8 +27,7 @@
   },
   "dependencies": {
     "@woohaa3/contracts": "workspace:*",
-    "mongodb": "^6.12.0",
-    "woohaa3-executor": "workspace:*"
+    "mongodb": "^6.12.0"
   },
   "devDependencies": {
     "@woohaa3/extension-sample-site": "workspace:*",

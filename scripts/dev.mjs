@@ -129,7 +129,6 @@ function agentSupervisorHost() {
   agentSupervisor ??= createAgentSupervisorHost({
     root,
     runtimeDir: agentRuntimeDirectory({root}),
-    backend: process.env.WOOHAA3_EXECUTOR_BACKEND === "cli" ? "cli" : "legacy",
     cliBin: process.env.WOOHAA3_CLI_BIN || undefined,
     log: message => console.warn(`[dev] ${message}`)
   });
@@ -167,8 +166,8 @@ function watchBackendReady(url) {
 /**
  * 执行器运行时是 workspace 级独立实例（change: 2026-11-10-split-agent-runtime-lifecycle）。
  *
- * 启动器先读 `executor.json` 并探活：匹配就复用，缺失才按需拉起；探活只维持连接，
- * 不拥有运行时生命周期。dev 退出时不调用 `shutdown`，在途回合继续执行。
+ * 启动器先读 `identity.json` 并探活：匹配就复用，缺失才按需拉起；探活只维持连接，
+ * 不拥有运行时生命周期。dev 退出时不停止 daemon，在途回合继续执行。
  */
 async function ensureAgentSupervisor() {
   const host = agentSupervisorHost();
@@ -468,7 +467,6 @@ async function main() {
         WOOHAA3_AGENT_RUNTIME_TOKEN: supervisor.token,
         WOOHAA3_AGENT_WORKSPACE_KEY: supervisor.workspaceKey,
         WOOHAA3_AGENT_RUNTIME_DIR: supervisor.runtimeDir,
-        ...(process.env.WOOHAA3_EXECUTOR_BACKEND ? { WOOHAA3_EXECUTOR_BACKEND: process.env.WOOHAA3_EXECUTOR_BACKEND } : {}),
         ...(process.env.WOOHAA3_CLI_BIN ? { WOOHAA3_CLI_BIN: process.env.WOOHAA3_CLI_BIN } : {}),
         // dev 的页面由 vite 提供，后端看不到那个端口。把页面地址显式告诉后端，
         // 它才好写进实例登记表——否则登记表只有 API 端口，外部工具会选一个打不开页面的地址。

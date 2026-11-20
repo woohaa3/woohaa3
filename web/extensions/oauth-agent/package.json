@@ -1,6 +1,6 @@
 {
   "name": "@woohaa3/extension-oauth-agent",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Woohaa3 OAuth Agent 来源扩展：前后端入口、共享 metadata 与 /api/oauth-agent/* 公开映射（change: 2026-10-10-unify-extension-frontend-entry）。",
@@ -16,10 +16,6 @@
     "./shared": {
       "types": "./src/shared.ts",
       "import": "./dist/shared.js"
-    },
-    "./executor": {
-      "types": "./src/backend/executor.ts",
-      "import": "./dist/executor.js"
     }
   },
   "files": [
@@ -29,7 +25,7 @@
     "extension.json"
   ],
   "scripts": {
-    "build": "node ../../scripts/build-package.mjs --entry src/frontend/index.ts --outdir dist --platform browser --entry-name frontend && node ../../scripts/build-package.mjs --entry src/backend/index.ts --outdir dist --platform node --entry-name backend && node ../../scripts/build-package.mjs --entry src/shared.ts --outdir dist --platform neutral --entry-name shared && node ../../scripts/build-package.mjs --entry src/backend/executor.ts --outdir dist --platform node --entry-name executor",
+    "build": "node ../../scripts/build-package.mjs --entry src/frontend/index.ts --outdir dist --platform browser --entry-name frontend && node ../../scripts/build-package.mjs --entry src/backend/index.ts --outdir dist --platform node --entry-name backend && node ../../scripts/build-package.mjs --entry src/shared.ts --outdir dist --platform neutral --entry-name shared",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build:browser": "node ../../scripts/build-extension-browser.mjs"
@@ -42,8 +38,7 @@
     "react": "^18.3.1",
     "@woohaa3/runtime-components": "workspace:*",
     "@woohaa3/ui": "workspace:*",
-    "@woohaa3/agent-connections": "workspace:*",
-    "woohaa3-executor": "workspace:*"
+    "@woohaa3/agent-connections": "workspace:*"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.1.0"

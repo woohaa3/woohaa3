@@ -1,7 +1,5 @@
 import type { PreparedAgentRoleTurn } from "../../assistant/agent-role.js";
 
-/** An installed extension contributes a separately loadable daemon module. Paths are resolved by the loader. */
-export type ExtensionExecutorModule = { id: string; module: string; export: string };
 export type ExtensionExecutorEvent = { type: string; payload?: unknown };
 export type ExtensionExecutorOutcome =
   | { status: "succeeded"; result?: unknown }

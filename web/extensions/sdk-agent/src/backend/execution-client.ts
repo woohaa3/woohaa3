@@ -1,22 +1,9 @@
-import type { AgentAdapterRunInput, AgentAdapterRunOutcome, AgentConversationAdapter } from "@woohaa3/contracts";
+import type { AgentAdapterRunOutcome, AgentConversationAdapter } from "@woohaa3/contracts";
 import { nativeContextFor, preparedPromptText } from "@woohaa3/agent-connections";
 import type { SdkAgentAdapterDescriptor } from "../shared.js";
-import { isCliExecutorBackend, sdkEngineForAdapter } from "../shared.js";
+import { sdkEngineForAdapter } from "../shared.js";
 import { sdkSourceFor, sdkSourceProtocol } from "./service-source.js";
 import { createSdkAgentConversationAdapter as createMetadataAdapter, type SdkAgentRuntimeOptions } from "./sdk-agent-connections.js";
-
-/** 本通道实现（switch）实际支持的 host-call 方法；写入回合授权供接管校验。 */
-const SDK_HOST_METHODS = [
-  "connection.get",
-  "connection.credential",
-  "connection.probe",
-  "connection.native.get",
-  "connection.native.set",
-  "connection.status",
-  "authoring.read",
-  "tools.issue",
-  "tools.revoke"
-] as const;
 
 /** CLI 模式下 Host Bridge 回调白名单契约。 */
 export const CLI_SDK_HOST_METHODS = [
@@ -127,29 +114,20 @@ export function createSdkAgentConversationAdapter(adapter: SdkAgentAdapterDescri
         }
       };
       const { emit: _emit, signal: _signal, ...serializable } = input;
-      const images = (values: AgentAdapterRunInput["images"]) => values?.map(image => ({ ...image, bytes: Buffer.from(image.bytes).toString("base64") }));
-      const isCli = isCliExecutorBackend(options.env);
-      const hostMethods = isCli ? CLI_SDK_HOST_METHODS : SDK_HOST_METHODS;
+      void serializable;
+      const hostMethods = CLI_SDK_HOST_METHODS;
 
-      let payload: unknown;
-      if (isCli) {
-        const spec = resolveSdkEngineSpec(adapter.adapterId, record as { engine?: string; protocol?: string });
-        const roleText = preparedPromptText(input.prepared);
-        payload = {
-          ...spec,
-          connectionId: connection.connectionId,
-          credentialEpoch: connection.credentialEpoch,
-          model,
-          prompt: roleText,
-          cwd: options.workspace?.cwd,
-          ...(input.candidate ? { candidate: input.candidate } : {})
-        };
-      } else {
-        payload = {
-          input: { ...serializable, images: images(input.images), ...(input.candidate ? { candidate: { ...input.candidate, images: images(input.candidate.images) } } : {}) },
-          deployment: { allowedHosts: options.allowedHosts, allowHttp: options.allowHttp, agentSdkDirs: options.agentSdkDirs, mcpServerUrl: options.mcpServerUrl, hasTools: !!options.tools, hasAuthoring: !!options.authoring }
-        };
-      }
+      const spec = resolveSdkEngineSpec(adapter.adapterId, record as { engine?: string; protocol?: string });
+      const roleText = preparedPromptText(input.prepared);
+      const payload = {
+        ...spec,
+        connectionId: connection.connectionId,
+        credentialEpoch: connection.credentialEpoch,
+        model,
+        prompt: roleText,
+        cwd: options.workspace?.cwd,
+        ...(input.candidate ? { candidate: input.candidate } : {})
+      };
 
       try {
         const result = await options.executor.run({ executor: "sdk-agent", owner: input.owner, requestId: input.requestId, prepared: input.prepared, signal: input.signal,

@@ -12,18 +12,16 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import type {
+  FollowTurnInput,
+  PkgRpcMethod,
   ProcessEnsureInput,
   ProcessHandleInfo,
   ProcessRunRecord,
   RuntimeEvent,
-  TurnError
-} from "woohaa3-executor/protocol";
-import type {
-  FollowTurnInput,
-  PkgRpcMethod,
   TurnAdoptInput,
   TurnAdoptOutcome,
   TurnDrainOutcome,
+  TurnError,
   TurnListFilter,
   UnifiedExecutorClient,
   UnifiedTurnRunInput,
@@ -898,11 +896,6 @@ class CliSocketClient implements UnifiedExecutorClient {
         })
       : [];
     return { turns };
-  }
-
-  async detach(_input: { registrationId: string }): Promise<{ detached: boolean; removed: string[] }> {
-    // 原生引擎内置在 `woohaa3-cli` 中，无需 `executor.detach`。
-    return { detached: true, removed: [] };
   }
 
   async shutdown(): Promise<{ shuttingDown?: true; ok?: boolean }> {

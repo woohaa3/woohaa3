@@ -16,7 +16,7 @@ Tauri 桌面版为每个画布提供本机工作目录。目录身份由本机 p
 
 所有同画布 harness 的 cwd 都是上述画布根目录；`runs/` 是临时文件约定，不是另一套默认 cwd 或文件工具。助手可以用自己的 Read/Write/Edit/Bash、shell 或对应工具读取 `shared/input.json`，在本轮 `runs/` 下编写脚本并执行。运行输出、退出码、工具调用身份及停止行为由 harness 自己管理，宿主不再提供另一套命令工具循环。Python 等依赖按机器实际安装情况使用。
 
-本机 Codex App Server、OpenCode、CodeBuddy，SDK 的 Codex、Claude、DSH，以及 OAuth Codex 支持该接线。纯远端模型循环和当前 Gemini ADK 没有本机文件/终端工具，不获得本机工作目录；不以一套宿主文件 MCP 工具补偿。普通 Web host、浏览器分发、连接探测、无画布上下文和只读画布不启用此能力。
+本机 Codex App Server、OpenCode、CodeBuddy，SDK 的 Codex、Claude、DSH，以及 OAuth Codex 支持该接线；引擎驱动内置在 `woohaa3-cli` 的 `woohaa3-engines`。纯远端 HTTP 模型循环（`remote-http`）没有本机文件/终端工具，不获得本机工作目录；不以一套宿主文件 MCP 工具补偿。普通 Web host、浏览器分发、连接探测、无画布上下文和只读画布不启用此能力。
 
 ## 画布权限与文件产物
 
@@ -26,7 +26,7 @@ Tauri 桌面版为每个画布提供本机工作目录。目录身份由本机 p
 
 ## 停止、迁移与恢复
 
-取消回合通过既有 harness 取消路径处理。目录租约另持有 harness 的真实占用，直到执行返回才释放，因此聊天先标记取消也不会提前搬走 cwd。daemon 异常重启后无法证明旧 harness 已退出的占用持久保留为 `unknown`，阻止清理与迁移，不自动重跑代码。
+取消回合经 `woohaa3-cli` 的 `turn.cancel` 联动原生引擎取消路径处理。目录租约另持有 harness 的真实占用，直到执行返回才释放，因此聊天先标记取消也不会提前搬走 cwd。daemon 异常重启后无法证明旧 harness 已退出的占用持久保留为 `unknown`，阻止清理与迁移，不自动重跑代码。
 
 迁移使用 staging copy 和清单/hash 校验，落盘后原子提交 root revision/generation。切换前失败保留旧根，切换后旧副本清理失败保留新根并报告清理状态。下一回合重新解析 cwd。外部程序不受应用磁盘锁控制。
 
@@ -34,4 +34,4 @@ Tauri 桌面版为每个画布提供本机工作目录。目录身份由本机 p
 
 ## 验证入口
 
-运行时测试 `packages/execution-runtime/src/harness-workspace.test.ts` 覆盖真实 Node、跨助手共享、跨画布隔离、身份拒绝及迁移占用；SDK 的 `native-workspace-runtime.test.ts` 使用真实 Claude/DSH harness 与本地可控模型响应：Claude 验证原生 shell 读文件、执行 Node 并写结果，DSH 验证原生读写；若宿主无法运行 DSH 沙箱后端，保留其真实错误，不记为 shell 闭环通过。真实 Provider 验收可显式运行 `web/tooling/canvas-workspace-sdk.live.test.ts`（`WOOHAA_WORKSPACE_LIVE_SDK=1`）。macOS/Windows 实际安装包及各真实 Provider 仍需分别验收。
+工作目录状态机由 `woohaa3-cli` 的 `crates/woohaa3-workspace` 承担：`tests/workspace_service.rs` 用真实临时目录覆盖 acquire/settle/leases、句柄级读写与命令执行、staging + sha256 迁移与 `unknown` 占用阻断清理；`tests/workspace.rs` 覆盖布局、`AGENTS.md`/`.woohaa` 生成与路径越界拒绝。宿主侧 SDK 的 `web/extensions/sdk-agent/src/backend/adapters/native-workspace-runtime.test.ts` 使用真实 Claude/DSH harness 与本地可控模型响应：Claude 验证原生 shell 读文件、执行 Node 并写结果，DSH 验证原生读写；若宿主无法运行 DSH 沙箱后端，保留其真实错误，不记为 shell 闭环通过。真实 Provider 验收可显式运行 `web/tooling/canvas-workspace-sdk.live.test.ts`（`WOOHAA_WORKSPACE_LIVE_SDK=1`）。macOS/Windows 实际安装包及各真实 Provider 仍需分别验收。

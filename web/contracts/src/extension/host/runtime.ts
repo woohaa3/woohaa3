@@ -289,8 +289,6 @@ export type ApplicationExtensionMcpTool = {
 /** 后端插件定义（构建时静态登记；宿主 activation 前解析依赖）。 */
 export type ApplicationBackendExtensionDefinition = {
   extensionId: string;
-  /** Trusted module paths resolved from extension.json by the extension loader. */
-  executors?: readonly import("../services/host/executor.js").ExtensionExecutorModule[];
   publicRoutes?: readonly import("./http.js").ApplicationExtensionPublicRouteMapping[];
   mcpTools?: readonly ApplicationExtensionMcpTool[];
   /** 必需依赖的 capability/service id；缺失时不得产生部分可用贡献。 */

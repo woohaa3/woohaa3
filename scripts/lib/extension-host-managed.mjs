@@ -69,7 +69,7 @@ export async function loadRuntimePlugin({ dir, extensionId, version, token }) {
       if (typeof publicPath !== "string" || !publicPath.startsWith("/api/")) throw new Error("Invalid public route export");
       publicRoutes.push({ extensionId, publicPath, route: route.route, methods: route.methods });
     }
-    return { descriptor, definition: { ...plugin, publicRoutes, executors: (descriptor.executors ?? []).map(entry => ({ ...entry, module: resolveModuleFile(dir, entry.module, context) })) } };
+    return { descriptor, definition: { ...plugin, publicRoutes } };
   }
   if (!plugin || typeof plugin.apply !== "function" || typeof plugin.configPrefix !== "string") {
     throw new ExtensionLoadError("EXTENSION_EXPORT_INVALID", `扩展 ${extensionId} 的 hostPlugin 工厂返回值不是扩展层插件（需要 name/configPrefix/apply）`, { extensionId, directory: dir });
@@ -146,7 +146,7 @@ export function untrustedRootViolation(extension, descriptor) {
  */
 export function probeDeclaredModules(extension, descriptor) {
   const context = { extensionId: extension.extensionId, directory: extension.dir, descriptorPath: extension.descriptorPath ?? null };
-  const subpaths = (descriptor.executors ?? []).map(entry => entry.module);
+  const subpaths = [];
   if (descriptor.backend) subpaths.push(descriptor.backend.module ?? "./backend");
   if (descriptor.hostPlugin) subpaths.push(descriptor.hostPlugin.module ?? "./backend");
   if (descriptor.canvasContent) subpaths.push(descriptor.canvasContent.module ?? "./backend");

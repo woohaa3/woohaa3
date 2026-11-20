@@ -1,6 +1,5 @@
 import type { ApplicationExtensionExecutorFacade } from "@woohaa3/contracts";
 import type { CodexAdapter, CodexAdapterDependencies, CodexRunEvent, CodexRunInput } from "./codex-adapter.js";
-import { isCliExecutorBackend } from "../shared.js";
 
 export function createExecutorCodexAdapter(options: Omit<CodexAdapterDependencies, "createCodex"> & { executor?: ApplicationExtensionExecutorFacade; env?: Record<string, string | undefined> }): CodexAdapter {
   const active = new Map<string, Set<AbortController>>();
@@ -14,23 +13,17 @@ export function createExecutorCodexAdapter(options: Omit<CodexAdapterDependencie
     const ownerRuns = active.get(input.ownerId) ?? new Set<AbortController>();
     ownerRuns.add(controller); active.set(input.ownerId, ownerRuns);
     const { signal: _signal, mcpGrantToken: _grant, ...serializable } = input;
-    const isCli = isCliExecutorBackend(options.env);
-    const payload = isCli
-      ? {
-          engine: "oauth" as const,
-          model: input.model ?? "gpt-5-codex",
-          ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
-          prompt: input.prompt,
-          cwd: options.workspace?.cwd ?? options.workspaceDir,
-          noTools: input.noTools,
-          ...(input.outputSchema ? { outputSchema: input.outputSchema } : {}),
-          ...(input.images?.length ? { images: input.images.map(image => ({ ...image, bytes: Buffer.from(image.bytes).toString("base64") })) } : {})
-        }
-      : {
-          input: { ...serializable, images: input.images?.map(image => ({ ...image, bytes: Buffer.from(image.bytes).toString("base64") })) },
-          deployment: { codexHomeDir: options.codexHomeDir, workspaceDir: options.workspaceDir, codexBin: options.codexBin,
-            mcpTools: options.mcpTools ? { name: options.mcpTools.name, url: options.mcpTools.url } : null }
-        };
+    void serializable;
+    const payload = {
+      engine: "oauth" as const,
+      model: input.model ?? "gpt-5-codex",
+      ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
+      prompt: input.prompt,
+      cwd: options.workspace?.cwd ?? options.workspaceDir,
+      noTools: input.noTools,
+      ...(input.outputSchema ? { outputSchema: input.outputSchema } : {}),
+      ...(input.images?.length ? { images: input.images.map(image => ({ ...image, bytes: Buffer.from(image.bytes).toString("base64") })) } : {})
+    };
 
     try {
       const outcome = await options.executor.run({

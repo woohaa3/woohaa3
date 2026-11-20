@@ -28,10 +28,11 @@ import {
   WORKSPACE_RPC_METHODS
 } from "./executor-backend.js";
 import { createExtensionExecutorRuntime } from "./executor-runtime.js";
+import { resolveWoohaa3CliBin } from "./test-cli-daemon.js";
 import { testRoleRegistry } from "./test-role-registry.js";
 
-const CLI_BIN = "/tmp/woohaa3-replace-target/gate/debug/woohaa3-cli";
-const HAS_CLI_BIN = fs.existsSync(CLI_BIN);
+const CLI_BIN = resolveWoohaa3CliBin();
+const HAS_CLI_BIN = Boolean(CLI_BIN);
 
 const cleanups: Array<() => Promise<unknown> | unknown> = [];
 afterEach(async () => {
@@ -192,11 +193,11 @@ async function startRealCliDaemon(options: {
 }
 
 describe("resolveExecutorBackend & identity.json v2", () => {
-  it("defaults to legacy in Wave 3 and switches to cli only when WOOHAA3_EXECUTOR_BACKEND=cli", () => {
-    expect(resolveExecutorBackend({})).toBe("legacy");
-    expect(resolveExecutorBackend({ WOOHAA3_EXECUTOR_BACKEND: "" })).toBe("legacy");
-    expect(resolveExecutorBackend({ WOOHAA3_EXECUTOR_BACKEND: "legacy" })).toBe("legacy");
-    expect(resolveExecutorBackend({ WOOHAA3_EXECUTOR_BACKEND: "unknown" })).toBe("legacy");
+  it("always resolves to cli single-track backend after hard cutover", () => {
+    expect(resolveExecutorBackend({})).toBe("cli");
+    expect(resolveExecutorBackend({ WOOHAA3_EXECUTOR_BACKEND: "" })).toBe("cli");
+    expect(resolveExecutorBackend({ WOOHAA3_EXECUTOR_BACKEND: "legacy" })).toBe("cli");
+    expect(resolveExecutorBackend({ WOOHAA3_EXECUTOR_BACKEND: "unknown" })).toBe("cli");
     expect(resolveExecutorBackend({ WOOHAA3_EXECUTOR_BACKEND: "cli" })).toBe("cli");
     expect(resolveExecutorBackend({ WOOHAA3_EXECUTOR_BACKEND: " CLI " })).toBe("cli");
   });
@@ -439,7 +440,6 @@ describe("cli-executor-client JSON-RPC 2.0 envelope, error codes & cli-mode rout
 
     const definition = {
       extensionId: "sdk-agent",
-      executors: [{ id: "sdk-agent", module: "./unused.js", export: "createExecutor" }],
       activate: () => undefined
     };
 

@@ -4,9 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { randomInt, randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
-import { preparedTurnHash, type PreparedAgentRoleTurn } from "@woohaa3/contracts";
+import { preparedTurnHash, type CanvasWorkspaceHandle, type PreparedAgentRoleTurn } from "@woohaa3/contracts";
 import type { ConnectionMetadataRecord, ConnectionService } from "../services/agent-connections/src/index.js";
-import { CanvasWorkspaces } from "../../packages/execution-runtime/src/canvas-workspaces.js";
+import { createCliExecutorClient } from "../services/application-service/src/extensions/cli-executor-client.js";
+import { startRealCliDaemon } from "../services/application-service/src/extensions/test-cli-daemon.js";
 import { createSdkAgentConversationAdapter } from "../extensions/sdk-agent/src/backend/sdk-agent-connections.js";
 import { findSdkAgentAdapter, sdkEngineForAdapter } from "../extensions/sdk-agent/src/shared.js";
 
@@ -15,9 +16,21 @@ it.skipIf(!enabled)("real Claude discussion computes with native file/shell tool
   const apiKey = process.env.ANTHROPIC_API_KEY, endpoint = process.env.ANTHROPIC_BASE_URL, model = process.env.WOOHAA_WORKSPACE_LIVE_MODEL;
   if (!apiKey || !endpoint || !model) throw new Error("Set ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL and WOOHAA_WORKSPACE_LIVE_MODEL");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "workspace-native-live-"));
+  const workspacesRoot = path.join(root, "workspaces");
+  fs.mkdirSync(workspacesRoot, { recursive: true });
   const identity = { owner: "acceptance", canvasId: randomUUID(), requestId: randomUUID() };
-  const workspaces = new CanvasWorkspaces({ stateDir: path.join(root, "state"), defaultRoot: path.join(root, "workspaces"), profileKey: "acceptance" });
-  const handle = await workspaces.acquire(identity), native = workspaces.attachHarness(handle);
+  const daemon = await startRealCliDaemon({
+    stateDir: path.join(root, "state"),
+    workspaceKey: "acceptance",
+    canvasWorkspaceRoot: workspacesRoot
+  });
+  const client = createCliExecutorClient({ stateDir: daemon.stateDir });
+  const handle = await client.workspaceRpc<CanvasWorkspaceHandle>("workspace.acquire", identity);
+  const cwd = await client.workspaceRpc<string>("workspace.location", { owner: identity.owner, canvasId: identity.canvasId });
+  const native = {
+    cwd,
+    release: () => { void client.workspaceRpc("workspace.release", { handle, outcome: "terminal" }).catch(() => undefined); }
+  };
   try {
     const output = `runs/${handle.runKey}/result.txt`;
     const prompt = `Use your built-in file and shell tools to read shared/input.json, create and execute a Node script that computes the sum, and write the decimal sum to ${output}. Reply with the sum after execution.`;
@@ -34,5 +47,9 @@ it.skipIf(!enabled)("real Claude discussion computes with native file/shell tool
     expect(outcome.status, JSON.stringify(outcome.error)).toBe("succeeded");
     expect(fs.readFileSync(path.join(native.cwd, output), "utf8").trim()).toBe(String(numbers.reduce((sum, n) => sum + n, 0)));
     expect(outcome.receipt).toBeUndefined();
-  } finally { native.release(); await workspaces.close(); fs.rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    await client.workspaceRpc("workspace.release", { handle, outcome: "terminal" }).catch(() => undefined);
+    await daemon.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 }, 120000);

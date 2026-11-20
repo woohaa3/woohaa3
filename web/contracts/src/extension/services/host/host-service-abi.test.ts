@@ -31,25 +31,14 @@ type ContextDataKey = "basePath" | "deployment";
  */
 type ContextServiceKey = Exclude<keyof HostExtensionContext, keyof Context | ContextDataKey>;
 
-/**
- * `HOST_SERVICE_ABI` 覆盖了、但**不在** `HostExtensionContext` 上的名字。
- *
- * `executors` 登记在 `ExtensionPlugin`（插件声明自己提供哪些执行模块），不是插件从 `ctx`
- * 读取的服务面——`HostExtensionContext` 上没有这个键，也没有任何扩展声明或读取它。它留在
- * 表里不影响现有扩展（`engines.host` 只在声明时校验），但属于登记口径不一致：等服务面
- * 真的落到 `ctx` 上再决定是否保留，届时从这里删掉即可。
- */
-type NotOnContext = "executors";
-
 describe("HOST_SERVICE_ABI 与 HostExtensionContext 一致", () => {
-  it("表里每个名字都能在上下文上找到（或显式登记为不在上下文上）", () => {
-    // 编译期：表里的键（去掉豁免项）必须都是上下文真实存在的键。
-    type DeclaredOnContext = Exclude<keyof typeof HOST_SERVICE_ABI, NotOnContext>;
+  it("表里每个名字都能在上下文上找到", () => {
+    // 编译期：表里的键必须都是上下文真实存在的键。
+    type DeclaredOnContext = keyof typeof HOST_SERVICE_ABI;
     const _declaredExists: DeclaredOnContext extends ContextServiceKey ? true : never = true;
     void _declaredExists;
 
     for (const name of hostServiceNames()) {
-      if (name === "executors") continue;
       expect(hostServiceAbi(name), `${name} 没有登记版本`).toBeGreaterThan(0);
     }
   });

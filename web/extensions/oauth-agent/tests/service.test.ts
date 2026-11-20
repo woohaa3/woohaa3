@@ -10,14 +10,13 @@ import { mkdtempSync, rmSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CodexFactoryOptions, CodexLike } from "../src/backend/index.js";
-import { createExecutor } from "../src/backend/executor.js";
 import { preparedTurnHash, stripPreparedHash, type ApplicationToolDelegationFacade } from "@woohaa3/contracts";
 import type { ApplicationExtensionExecutorFacade } from "@woohaa3/contracts";
 import { createChatGptService } from "../src/backend/service.js";
 import { testPreparedTurn } from "./role-fixture.js";
 import { CHATGPT_PLAN_SCOPE } from "../src/backend/oauth.js";
 import type { ChatGptCanvasPorts } from "../src/backend/ports.js";
+import { createCodexAdapter, type CodexRunEvent, type CodexLike, type CodexFactoryOptions } from "../src/backend/codex-adapter.js";
 
 const dirs: string[] = [];
 const apps: Array<{ close: () => Promise<void> }> = [];
@@ -81,12 +80,26 @@ async function boot(
     }),
     toolGrants: options.toolGrants,
     executor: options.executor ?? {
-      run: async input => createExecutor({ createCodex: fakeCodex(threads) }).run({ kind: "agent", turnId: input.requestId, requestId: input.requestId, prepared: input.prepared, payload: input.payload }, {
-        signal: input.signal ?? new AbortController().signal, turnId: input.requestId, requestId: input.requestId,
-        stateDir: tempDir(), workspaceKey: "test", emit: (type, payload) => input.onEvent?.({ type, payload }),
-        host: { call: (method, params) => input.hostCall!(method, params) as never },
-        processes: { ensure: async () => { throw new Error("unused"); }, stop: async () => undefined }
-      }),
+      run: async input => {
+        const adapter = createCodexAdapter({
+          codexHomeDir: tempDir(),
+          workspaceDir: tempDir(),
+          accessTokenFor: async () => String(await input.hostCall!("oauth.access-token", [])),
+          createCodex: fakeCodex(threads),
+          logger: event => input.onEvent?.({ type: "oauth-event", payload: event })
+        });
+        const grant = await input.hostCall!("oauth.tool-grant", []).catch(() => undefined);
+        const result = await adapter.runStreamed({
+          ownerId: input.owner,
+          model: (input.payload as any)?.model ?? "gpt-5-codex",
+          reasoningEffort: (input.payload as any)?.reasoningEffort,
+          prompt: (input.payload as any)?.prompt ?? "",
+          prepared: input.prepared,
+          signal: input.signal,
+          ...(grant ? { mcpGrantToken: String(grant) } : {})
+        }, (event: CodexRunEvent) => input.onEvent?.({ type: "oauth-event", payload: event }));
+        return { status: "succeeded", result };
+      },
       query: async () => null, cancel: async () => undefined
     } satisfies ApplicationExtensionExecutorFacade,
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {})
@@ -352,7 +365,7 @@ it("OAuth desktop discussion delegates with the workspace owner while keeping th
   const revoke = vi.fn();
   const run = vi.fn<ApplicationExtensionExecutorFacade["run"]>(async input => {
     expect(input.owner).toBe("host-owner");
-    expect(input.payload).toMatchObject({ input: { ownerId: "credential-owner", noTools: true } });
+    expect(input.payload).toMatchObject({ engine: "oauth", noTools: true });
     expect(JSON.stringify(input.payload)).not.toContain("workspace-grant");
     expect(await input.hostCall!("oauth.tool-grant", {})).toBeUndefined();
     return { status: "succeeded", result: { finalResponse: "computed" } };

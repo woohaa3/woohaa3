@@ -32,7 +32,6 @@ import {
 import {
   LOCAL_AGENT_ADAPTERS,
   LOCAL_AGENT_PLUGIN_ID,
-  isCliExecutorBackend,
   readLocalAgentDeployment,
   type LocalAgentDeployment,
 } from "../shared.js";
@@ -186,8 +185,6 @@ export function createLocalAgentExtension(
           }),
         };
 
-      const isCli = isCliExecutorBackend(env);
-
       const runtimeOptions: LocalAgentRuntimeOptions = {
         env,
         executor: options.executor ?? host.services.executor,
@@ -231,12 +228,11 @@ export function createLocalAgentExtension(
           version: AGENT_CONVERSATION_ADAPTER_CAPABILITY_VERSION,
           value: {
             ...instance,
-            ...(isCli ? {} : { runtimeExecutor: "local-agent" }),
             acquireExecutable: () => executables.acquire(adapter.adapterId),
             resolveExecutable: () => executables.executableFor(adapter.adapterId),
-            run: isCli ? instance.run : async () => ({ status: "failed", error: { code: "runtime-required", message: "本机 Agent 必须经独立执行器调用" } }),
-            cancel: isCli ? instance.cancel : undefined,
-            query: isCli ? instance.query : undefined
+            run: instance.run,
+            cancel: instance.cancel,
+            query: instance.query
           },
         });
       }

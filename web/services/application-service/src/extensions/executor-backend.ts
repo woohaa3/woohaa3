@@ -1,24 +1,99 @@
 /**
- * 统一执行器客户端抽象与双轨灰度路由（change: 2026-11-20-replace-legacy-executor-with-woohaa3-cli，任务 4.1）。
+ * 统一执行器客户端抽象（change: 2026-11-20-replace-legacy-executor-with-woohaa3-cli，任务 5.1 / 6.3）。
  *
- * 通过 `WOOHAA3_EXECUTOR_BACKEND=legacy|cli` 控制后端：
- * - `legacy`（本 Wave 缺省）：走原 `woohaa3-executor/client`；
- * - `cli`：走对接原生 `woohaa3-cli` daemon 的薄 JSON-RPC 2.0 客户端。
+ * 已硬切换至原生 `woohaa3-cli` daemon 的 JSON-RPC 2.0 单轨实现。
  */
-import { createExecutorClient, followTurn } from "woohaa3-executor/client";
-import type {
-  ExecutorClientOptions,
-  ProcessEnsureInput,
-  ProcessHandleInfo,
-  ProcessRunRecord,
-  RuntimeEvent,
-  TurnRunInput,
-  TurnStatus,
-  TurnView
-} from "woohaa3-executor/protocol";
+import type { PreparedAgentRoleTurn } from "@woohaa3/contracts";
 import { createCliExecutorClient, followCliTurn, type CliExecutorClientOptions } from "./cli-executor-client.js";
 
-export type ExecutorBackendMode = "legacy" | "cli";
+export type ExecutorBackendMode = "cli";
+
+export type ProcessEnsureInput = {
+  adapterId: string;
+  owner: string;
+  connectionId: string;
+  requestId?: string;
+  command: string;
+  args?: readonly string[];
+  cwd: string;
+  env?: Record<string, string>;
+  kind: "http" | "stdio";
+  portMin?: number;
+  portMax?: number;
+  httpHeaders?: Record<string, string>;
+};
+
+export type ProcessHandleInfo = {
+  key: string;
+  adapterId: string;
+  owner: string;
+  connectionId: string;
+  kind: "http" | "stdio";
+  loopbackUrl: string | null;
+  httpHeaders?: Record<string, string>;
+  stdioPath: string | null;
+  pid: number | undefined;
+  startedAt: number;
+};
+
+export type ProcessRunRecord = {
+  key: string;
+  workspaceKey?: string;
+  adapterId?: string;
+  owner?: string;
+  connectionId?: string;
+  requestId?: string | null;
+  kind?: string;
+  loopbackUrl?: string | null;
+  stdioPath?: string | null;
+  pid?: number;
+  status?: string;
+  cursor?: number;
+  startedAt?: number;
+  updatedAt?: number;
+  endedAt?: number;
+};
+
+export type TurnKind = "agent" | "generation";
+
+export type TurnStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+
+export type TurnError = { code: string; message: string };
+
+export type RuntimeEvent = {
+  cursor: number;
+  turnId: string;
+  type: string;
+  payload?: unknown;
+  at: string;
+};
+
+export type TurnRunInput = {
+  /** 稳定回合身份；与 requestId 一起构成幂等身份。 */
+  turnId: string;
+  requestId: string;
+  owner?: string;
+  kind: TurnKind;
+  executor?: string;
+  prepared?: PreparedAgentRoleTurn;
+  payload?: unknown;
+  host?: { socketPath: string; token: string; workspaceKey: string; leaseId?: string };
+  timeoutMs?: number;
+};
+
+export type TurnView = {
+  turnId: string;
+  requestId: string;
+  kind: TurnKind;
+  executor: string;
+  status: TurnStatus;
+  createdAt: string;
+  updatedAt: string;
+  cursor: number;
+  result?: unknown;
+  error?: TurnError;
+  preparedHash?: string;
+};
 
 export const WORKSPACE_RPC_METHODS = [
   "workspace.acquire",
@@ -139,91 +214,29 @@ export type UnifiedExecutorClient = {
   adoptTurn(input: TurnAdoptInput): Promise<TurnAdoptOutcome>;
   drainTurn(turnId?: string, timeoutMs?: number): Promise<TurnDrainOutcome>;
   listTurns(filter?: TurnListFilter): Promise<{ turns: UnifiedTurnView[] }>;
-  detach(input: { registrationId: string }): Promise<{ detached: boolean; removed: string[] }>;
   shutdown(): Promise<{ shuttingDown?: true; ok?: boolean }>;
   workspaceRpc<T = unknown>(method: WorkspaceRpcMethod | string, params?: unknown): Promise<T>;
   pkgRpc<T = unknown>(method: PkgRpcMethod | string, params?: unknown): Promise<T>;
 };
 
-export type UnifiedExecutorClientOptions = Partial<ExecutorClientOptions> &
-  CliExecutorClientOptions & {
-    backend?: ExecutorBackendMode;
-  };
+export type UnifiedExecutorClientOptions = CliExecutorClientOptions & {
+  backend?: ExecutorBackendMode;
+};
 
 /**
- * 解析执行器后端模式；本 Wave 缺省为 `"legacy"`，仅当 `WOOHAA3_EXECUTOR_BACKEND=cli` 时切到 `"cli"`。
+ * 解析执行器后端模式；当前仅支持原生 `woohaa3-cli` 单轨后端。
  */
 export function resolveExecutorBackend(
-  env: Record<string, string | undefined> = process.env
+  _env: Record<string, string | undefined> = process.env
 ): ExecutorBackendMode {
-  return env.WOOHAA3_EXECUTOR_BACKEND?.trim().toLowerCase() === "cli" ? "cli" : "legacy";
-}
-
-function createLegacyUnifiedClient(options: ExecutorClientOptions): UnifiedExecutorClient {
-  const client = createExecutorClient(options);
-  return {
-    backend: "legacy",
-    call: <T = unknown>(method: string, params?: unknown) => client.call<T>(method, params),
-    ping: () => client.ping(),
-    health: () => client.health(),
-    ensure: (input) => client.ensure(input),
-    stop: (input) => client.stop(input),
-    stopAll: () => client.stopAll(),
-    listProcesses: () => client.listProcesses(),
-    queryProcess: (input) => client.queryProcess(input),
-    processEvents: (input, after) => client.processEvents(input, after),
-    runTurn: (input) => client.runTurn(input),
-    queryTurn: (turnId) => client.queryTurn(turnId),
-    turnEvents: (turnId, since) => client.turnEvents(turnId, since),
-    cancelTurn: (turnId) => client.cancelTurn(turnId),
-    async adoptTurn(input) {
-      const view = await client.queryTurn(input.turnId);
-      return {
-        adopted: view !== null,
-        turnId: input.turnId,
-        ...(input.ownerId ?? input.adopter ?? input.owner ? { ownerId: input.ownerId ?? input.adopter ?? input.owner } : {}),
-        ...(view ? { status: view.status, cursor: view.cursor } : {})
-      };
-    },
-    async drainTurn(turnId, timeoutMs) {
-      const result = await client.call<Record<string, unknown> | undefined>("turn.drain", {
-        ...(turnId ? { turnId } : {}),
-        ...(timeoutMs !== undefined ? { timeoutMs } : {})
-      });
-      return {
-        drained: typeof result?.drained === "boolean" ? result.drained : true,
-        ...(turnId ? { turnId } : {})
-      };
-    },
-    listTurns: () => client.listTurns(),
-    detach: (input) => client.detach(input),
-    shutdown: () => client.shutdown(),
-    workspaceRpc: <T = unknown>(method: WorkspaceRpcMethod | string, params?: unknown) =>
-      client.call<T>(method, params),
-    pkgRpc: <T = unknown>(method: PkgRpcMethod | string, params?: unknown) =>
-      client.call<T>(method, params)
-  };
+  return "cli";
 }
 
 export function createUnifiedExecutorClient(
   options: UnifiedExecutorClientOptions,
-  env: Record<string, string | undefined> = process.env
+  _env: Record<string, string | undefined> = process.env
 ): UnifiedExecutorClient {
-  const mode = options.backend ?? resolveExecutorBackend(env);
-  if (mode === "cli") {
-    return createCliExecutorClient(options);
-  }
-  if (!options.socketPath && !options.request) {
-    throw new Error("Legacy executor client requires socketPath");
-  }
-  return createLegacyUnifiedClient({
-    socketPath: options.socketPath ?? "",
-    token: options.token ?? "",
-    workspaceKey: options.workspaceKey ?? "",
-    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-    ...(options.transportErrorCode !== undefined ? { transportErrorCode: options.transportErrorCode } : {}),
-    ...(options.request ? { request: options.request } : {})
-  });
+  return createCliExecutorClient(options);
 }
 
 export function followUnifiedTurn(
@@ -231,12 +244,5 @@ export function followUnifiedTurn(
   turnId: string,
   input: FollowTurnInput = {}
 ): Promise<UnifiedTurnView | null> {
-  if (client.backend === "cli") {
-    return followCliTurn(client, turnId, input);
-  }
-  return followTurn(
-    client as unknown as Parameters<typeof followTurn>[0],
-    turnId,
-    input
-  );
+  return followCliTurn(client, turnId, input);
 }

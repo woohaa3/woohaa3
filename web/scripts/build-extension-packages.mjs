@@ -68,16 +68,15 @@ const invocation = packageManagerInvocation(["-r", ...filters, "run", "build"]);
  *
  * `build-package.mjs` 把已声明的依赖当 external，esbuild 只按 `package.json` 的
  * `exports.import` 去找文件；这些工作区包的 `dist/` 被 gitignore，干净 checkout 里并不存在
- * （2026-11-11 macOS 分发流水线：local-agent 报 `Could not resolve "@woohaa3/agent-connections"`
- * 与 `woohaa3-executor/client`，而本机因为残留 dist 一直构建成功）。
+ * （2026-11-11 macOS 分发流水线：local-agent 报 `Could not resolve "@woohaa3/agent-connections"`，
+ * 而本机因为残留 dist 一直构建成功）。
  * 因此按扩展真实依赖推导出必须先构建的工作区包，递归构建完成后再构建扩展。
  */
 const EXTENSION_DEPENDENCY_ORDER = [
   "@woohaa3/contracts",
   "@woohaa3/runtime-foundation",
   "@woohaa3/agent-connections",
-  "@woohaa3/provider-sdk",
-  "woohaa3-executor"
+  "@woohaa3/provider-sdk"
 ];
 
 function workspaceDependencyBuilds() {

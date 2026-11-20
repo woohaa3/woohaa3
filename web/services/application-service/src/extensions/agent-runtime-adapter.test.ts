@@ -9,9 +9,9 @@ import type {
   AgentConversationAdapterEvent,
   PreparedAgentRoleTurn
 } from "@woohaa3/contracts";
-import { createExecutorClient } from "woohaa3-executor/client";
-import { startExecutorDaemon } from "../../../../../packages/execution-runtime/src/daemon.js";
 import { createRuntimeConversationAdapter as wrapRuntimeAdapter, readRuntimeGeneratedImages, runtimeTurnId } from "./agent-runtime-adapter.js";
+import { createCliExecutorClient } from "./cli-executor-client.js";
+import { startMockCliDaemon } from "./test-cli-daemon.js";
 
 function createRuntimeConversationAdapter(adapter: AgentConversationAdapter, options: Parameters<typeof wrapRuntimeAdapter>[1]) {
   return wrapRuntimeAdapter(adapter, options, { getConnection: async () => ({
@@ -76,20 +76,17 @@ function adapter(fallback = vi.fn(async () => ({ status: "succeeded" as const })
 describe("宿主 runtime adapter", () => {
   it("走 daemon turn.run 并把事件回放到会话", async () => {
     const stateDir = tempDir();
-    const daemon = await startExecutorDaemon({
+    const daemon = await startMockCliDaemon({
       socketPath: path.join(stateDir, "executor.sock"),
-      stateDir,
       token: "token",
       workspaceKey: "workspace",
-      defaultExecutor: "echo",
-      executors: [{
-        id: "echo",
-        kind: "any",
-        async run(_input, context) {
+      defaultHandler: "echo",
+      handlers: {
+        echo: async (_input, context) => {
           context.emit("message", { type: "message", role: "assistant", content: "from daemon" });
           return { status: "succeeded", result: { outcome: { status: "succeeded", assistantText: "from daemon" } } };
         }
-      }]
+      }
     });
     cleanups.push(() => daemon.close());
     const emitted: AgentConversationAdapterEvent[] = [];
@@ -110,26 +107,23 @@ describe("宿主 runtime adapter", () => {
   it("adopts a running turn from the journal without re-running the executor", async () => {
     const stateDir = tempDir();
     let runs = 0;
-    const daemon = await startExecutorDaemon({
+    const daemon = await startMockCliDaemon({
       socketPath: path.join(stateDir, "executor.sock"),
-      stateDir,
       token: "token",
       workspaceKey: "workspace",
-      defaultExecutor: "echo",
-      executors: [{
-        id: "echo",
-        kind: "any",
-        async run(_input, context) {
+      defaultHandler: "echo",
+      handlers: {
+        echo: async (_input, context) => {
           runs += 1;
           context.emit("stage", { stage: "writing" });
           await new Promise((resolve) => setTimeout(resolve, 120));
           context.emit("message", { type: "message", role: "assistant", content: "after restart", delivery: "replace", streamId: "s1" });
           return { status: "succeeded", result: { outcome: { status: "succeeded", assistantText: "after restart" } } };
         }
-      }]
+      }
     });
     cleanups.push(() => daemon.close());
-    const client = createExecutorClient({ socketPath: daemon.socketPath, token: "token", workspaceKey: "workspace" });
+    const client = createCliExecutorClient({ socketPath: daemon.socketPath, token: "token", workspaceKey: "workspace" });
     const input = { ...runInput([]), requestId: "resume-request" };
     await client.runTurn({ turnId: runtimeTurnId(input.owner, input.requestId), requestId: input.requestId, kind: "agent", executor: "echo", prepared: input.prepared });
     const wrapped = createRuntimeConversationAdapter(adapter(), {
@@ -166,20 +160,17 @@ describe("宿主 runtime adapter", () => {
   it("下发回合时将 adapter 的 acquireExecutable 租约解析结果写入 payload 并在结束后释放", async () => {
     const stateDir = tempDir();
     let receivedPayload: Record<string, unknown> | undefined;
-    const daemon = await startExecutorDaemon({
+    const daemon = await startMockCliDaemon({
       socketPath: path.join(stateDir, "executor.sock"),
-      stateDir,
       token: "token",
       workspaceKey: "workspace",
-      defaultExecutor: "echo",
-      executors: [{
-        id: "echo",
-        kind: "any",
-        async run(turn) {
+      defaultHandler: "echo",
+      handlers: {
+        echo: async (turn) => {
           receivedPayload = turn.payload as Record<string, unknown>;
           return { status: "succeeded", result: { outcome: { status: "succeeded" } } };
         }
-      }]
+      }
     });
     cleanups.push(() => daemon.close());
     let released = false;
@@ -202,16 +193,19 @@ describe("宿主 runtime adapter", () => {
   });
 });
 
-
 describe("daemon execution identities and artifacts", () => {
   it("separates candidate attempts, owner identities, and recovers exact outcomes", async () => {
     const stateDir = tempDir();
-    const daemon = await startExecutorDaemon({
-      socketPath: path.join(stateDir, "executor.sock"), stateDir, token: "token", workspaceKey: "workspace",
-      executors: [{ id: "fake", kind: "any", async run(input, context) {
-        context.emit("generated-image", { savedPath: "/codex/generated_images/1.png", codexHome: "/codex" });
-        return { status: "succeeded", result: { outcome: { status: "succeeded", assistantText: input.requestId } } };
-      } }]
+    const daemon = await startMockCliDaemon({
+      socketPath: path.join(stateDir, "executor.sock"),
+      token: "token",
+      workspaceKey: "workspace",
+      handlers: {
+        fake: async (_input, context) => {
+          context.emit("generated-image", { savedPath: "/codex/generated_images/1.png", codexHome: "/codex" });
+          return { status: "succeeded", result: { outcome: { status: "succeeded", assistantText: context.requestId } } };
+        }
+      }
     });
     cleanups.push(() => daemon.close());
     const options = { socketPath: daemon.socketPath, token: "token", workspaceKey: "workspace", executor: "fake", bridge: { socketPath: "/unused", token: "bridge", workspaceKey: "workspace" } };
@@ -228,17 +222,24 @@ describe("daemon execution identities and artifacts", () => {
 
   it.each(["cancel", "abort"])("%s interrupts only the exact execution", async (method) => {
     const stateDir = tempDir();
-    const daemon = await startExecutorDaemon({
-      socketPath: path.join(stateDir, "executor.sock"), stateDir, token: "token", workspaceKey: "workspace",
-      executors: [{ id: "fake", kind: "any", async run(_input, context) {
-        await new Promise<void>(resolve => { if (context.signal.aborted) resolve(); else context.signal.addEventListener("abort", () => resolve(), { once: true }); });
-        return { status: "succeeded", result: { outcome: { status: "succeeded", receipt: { committed: true } } } };
-      } }]
+    const daemon = await startMockCliDaemon({
+      socketPath: path.join(stateDir, "executor.sock"),
+      token: "token",
+      workspaceKey: "workspace",
+      handlers: {
+        fake: async (_input, context) => {
+          await new Promise<void>(resolve => {
+            if (context.signal.aborted) resolve();
+            else context.signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+          return { status: "succeeded", result: { outcome: { status: "succeeded", receipt: { committed: true } } } };
+        }
+      }
     });
     cleanups.push(() => daemon.close());
     const options = { socketPath: daemon.socketPath, token: "token", workspaceKey: "workspace", executor: "fake", bridge: { socketPath: "/unused", token: "bridge", workspaceKey: "workspace" } };
     const wrapped = createRuntimeConversationAdapter(adapter(), options);
-    const client = createExecutorClient(options);
+    const client = createCliExecutorClient(options);
     const controller = new AbortController();
     const first = { ...runInput([]), signal: controller.signal };
     const running = wrapped.run(first);
@@ -281,13 +282,14 @@ describe("daemon execution identities and artifacts", () => {
 
 it("refuses to adopt when the connection version changed during the restart window", async () => {
   const stateDir = tempDir();
-  const daemon = await startExecutorDaemon({
+  const daemon = await startMockCliDaemon({
     socketPath: path.join(stateDir, "executor.sock"),
-    stateDir,
     token: "token",
     workspaceKey: "workspace",
-    defaultExecutor: "echo",
-    executors: [{ id: "echo", kind: "any", async run() { return { status: "succeeded" }; } }]
+    defaultHandler: "echo",
+    handlers: {
+      echo: async () => ({ status: "succeeded" })
+    }
   });
   cleanups.push(() => daemon.close());
   const input = { ...runInput([]), requestId: "revoked-connection" };

@@ -160,8 +160,8 @@ export function sdkEngineForAdapter(adapterId: string): {
   }
 }
 
-/** 是否使用基于 woohaa3-cli 的执行器后端。 */
-export function isCliExecutorBackend(env?: Record<string, string | undefined>): boolean {
-  return (env?.WOOHAA3_EXECUTOR_BACKEND ?? process.env.WOOHAA3_EXECUTOR_BACKEND) === "cli";
+/** 是否使用基于 woohaa3-cli 的执行器后端（硬切换后恒为 true）。 */
+export function isCliExecutorBackend(_env?: Record<string, string | undefined>): boolean {
+  return true;
 }
 

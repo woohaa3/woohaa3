@@ -243,3 +243,14 @@ test('schema 2 resolves shared blobs under runtime root and rejects other paths'
   assert(!f.urls.some(u=>u.endsWith('.tar.gz')));
  }
 });
+
+test('policy reflects installEnabled and model-renderer stays managed independently', async t => {
+  const f = await fixture(t, { component: { id: 'model-renderer', version: '2.0.0', entry: 'bin/model-renderer' }, name: 'bin/model-renderer' });
+  await fs.writeFile(f.options.lockPath, JSON.stringify({ schemaVersion: 1, components: { 'model-renderer': { version: '2.0.0' } } }));
+  assert.deepEqual(f.manager.policy(), { installEnabled: true, sources: ['managed', 'local'], registry: null });
+  assert.equal((await f.manager.install('model-renderer')).status, 'ready');
+  const disabled = createRuntimeComponentManager({ ...f.options, installEnabled: false, registryUrl: 'https://registry.example.test/' });
+  assert.deepEqual(disabled.policy(), { installEnabled: false, sources: ['managed', 'local'], registry: 'https://registry.example.test/' });
+  assert.equal((await disabled.inspect('model-renderer')).status, 'unavailable');
+  await assert.rejects(disabled.install('model-renderer'), { code: 'RUNTIME_INSTALL_DISABLED' });
+});

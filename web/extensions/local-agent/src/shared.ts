@@ -145,8 +145,8 @@ export function readLocalAgentDeployment(env: Record<string, string | undefined>
 /** 明确「进程位于后端机器」的提示（design D1/D5）。 */
 export const LOCAL_AGENT_LOCATION_NOTE = "本机服务运行在 Woohaa 后端所在机器上，不会回连你的电脑。";
 
-/** 是否使用基于 woohaa3-cli 的执行器后端。 */
-export function isCliExecutorBackend(env?: Record<string, string | undefined>): boolean {
-  return (env?.WOOHAA3_EXECUTOR_BACKEND ?? process.env.WOOHAA3_EXECUTOR_BACKEND) === "cli";
+/** 是否使用基于 woohaa3-cli 的执行器后端（硬切换后恒为 true）。 */
+export function isCliExecutorBackend(_env?: Record<string, string | undefined>): boolean {
+  return true;
 }
 

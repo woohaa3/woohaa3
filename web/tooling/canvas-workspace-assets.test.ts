@@ -1,4 +1,4 @@
-/** Real daemon -> workspace authorization -> media import -> local asset storage. */
+/** Real woohaa3-cli daemon -> workspace authorization -> media import -> local asset storage. */
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
@@ -6,17 +6,33 @@ import path from "node:path";
 import { expect, it } from "vitest";
 import { preparedTurnHash, type PreparedAgentRoleTurn } from "@woohaa3/contracts";
 import { createMediaService } from "@woohaa3/media-service";
-import { startExecutorDaemon } from "../../packages/execution-runtime/src/daemon.js";
+import { resolveWoohaa3CliBin, startRealCliDaemon } from "../services/application-service/src/extensions/test-cli-daemon.js";
 import { CanvasAgentWorkspaceService } from "../services/application-service/src/workspaces/service.js";
 import { createSqliteAgentConversationStore } from "../services/application-service/src/repository/agent-conversation-repository.js";
 import { createLocalBackend } from "../extensions/local-storage/src/backend.js";
 import { createStorageRegistry } from "../backend/src/host/core/storage.js";
 import { createMediaStorageFromStorage } from "../backend/src/ports/media-storage.js";
 
-it("an explicitly imported media asset survives cleanup of its real workspace source", async () => {
+const HAS_CLI_BIN = Boolean(resolveWoohaa3CliBin());
+
+it.skipIf(!HAS_CLI_BIN)("an explicitly imported media asset survives cleanup of its real workspace source", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-workspace-assets-"));
-  const runtime = { socketPath: path.join(root, "rpc.sock"), token: "token", workspaceKey: "profile", executor: "", bridge: { socketPath: "unused", token: "", workspaceKey: "profile" } };
-  const daemon = await startExecutorDaemon({ ...runtime, stateDir: path.join(root, "state"), canvasWorkspaceRoot: path.join(root, "workspaces") });
+  const stateDir = path.join(root, "state");
+  const workspacesRoot = path.join(root, "workspaces");
+  fs.mkdirSync(workspacesRoot, { recursive: true });
+  const daemon = await startRealCliDaemon({
+    stateDir,
+    workspaceKey: "profile",
+    canvasWorkspaceRoot: workspacesRoot
+  });
+  const runtime = {
+    socketPath: daemon.socketPath,
+    token: daemon.token,
+    workspaceKey: daemon.workspaceKey,
+    stateDir,
+    executor: "",
+    bridge: { socketPath: "unused", token: "", workspaceKey: daemon.workspaceKey }
+  };
   const store = createSqliteAgentConversationStore({ path: path.join(root, "ledger.sqlite") });
   const storage = createStorageRegistry({ settings: { primary: () => "local" } });
   storage.register(createLocalBackend({ root: path.join(root, "assets") }));
@@ -38,10 +54,10 @@ it("an explicitly imported media asset survives cleanup of its real workspace so
     expect(asset.storageKey).toMatch(/^generation-outputs\/[a-f0-9]{64}\.png$/); expect(asset.storageKey).not.toContain(prepared.workspace!.runKey);
     store.updateTurn("turn", { status: "succeeded" }, now); await service.reconcile();
     expect((await service.clean(identity)).removed).toContain(prepared.workspace!.runKey);
-    expect(fs.existsSync(path.join(root, "workspaces", prepared.workspace!.directoryKey, runPath))).toBe(false);
+    expect(fs.existsSync(path.join(workspacesRoot, prepared.workspace!.directoryKey, runPath))).toBe(false);
     // New storage/media instances read the content-addressed bytes after source deletion.
     const reopened = createLocalBackend({ root: path.join(root, "assets") });
     expect(Buffer.from((await reopened.get(`media/${asset.storageKey}`)).bytes)).toEqual(bytes);
     expect(await media.port().verify(asset.storageKey, { contentType: "image/png", checksum: asset.checksum, size: bytes.length }, identity)).toMatchObject({ exists: true });
   } finally { await media.close(); store.close(); await daemon.close(); fs.rmSync(root, { recursive: true, force: true }); }
-});
+}, 20_000);

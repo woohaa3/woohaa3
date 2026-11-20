@@ -47,7 +47,6 @@ describe("OAuth Agent CLI executor backend", () => {
     });
 
     const adapter = createExecutorCodexAdapter({
-      env: { WOOHAA3_EXECUTOR_BACKEND: "cli" },
       executor,
       accessTokenFor,
       codexHomeDir: "/fake/codexHome",
@@ -94,56 +93,5 @@ describe("OAuth Agent CLI executor backend", () => {
 
     // Verify event streaming
     expect(streamedEvents).toContainEqual({ type: "delta", text: "Streaming answer" });
-  });
-
-  it("submits legacy format when WOOHAA3_EXECUTOR_BACKEND is not cli", async () => {
-    let capturedRequest: any;
-    const executor: ApplicationExtensionExecutorFacade = {
-      query: vi.fn(),
-      cancel: vi.fn(),
-      run: vi.fn(async (request) => {
-        capturedRequest = request;
-        return {
-          status: "succeeded" as const,
-          result: {
-            finalResponse: "Legacy response"
-          }
-        };
-      })
-    };
-
-    const adapter = createExecutorCodexAdapter({
-      env: { WOOHAA3_EXECUTOR_BACKEND: "legacy" },
-      executor,
-      accessTokenFor: vi.fn(async () => "token"),
-      codexHomeDir: "/fake/codexHome",
-      workspaceDir: "/fake/workspace",
-      codexBin: "codex"
-    });
-
-    const prepared = buildTestPreparedTurn({
-      requestId: "req-legacy-oauth",
-      target: { canvasId: "canvas-1", mode: "world" },
-      prompt: "Legacy prompt",
-      tools: []
-    });
-
-    const result = await adapter.run({
-      ownerId: "owner-1",
-      prompt: "Legacy prompt",
-      model: "gpt-5-codex",
-      noTools: true,
-      requestId: "req-legacy-oauth",
-      prepared
-    });
-
-    expect(result).toEqual({ finalResponse: "Legacy response" });
-    // Legacy payload has input and deployment properties, and does NOT have engine: "oauth"
-    expect(capturedRequest.payload.engine).toBeUndefined();
-    expect(capturedRequest.payload.deployment).toMatchObject({
-      codexHomeDir: "/fake/codexHome",
-      workspaceDir: "/fake/workspace",
-      codexBin: "codex"
-    });
   });
 });

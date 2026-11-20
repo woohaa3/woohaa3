@@ -5,7 +5,7 @@
  *
  *   node web/scripts/build-extension-backend.mjs [--cwd <extensionDir>] [--outdir backend-dist]
  *
- * 把 extension.json 声明的后端模块（backend / executors / hostPlugin / metadata / publicRoutes）打成**一个**
+ * 把 extension.json 声明的后端模块（backend / hostPlugin / metadata / publicRoutes）打成**一个**
  * ESM 文件 backend-dist/entry.mjs，只转出声明里用到的具名导出。受管扩展（.wxt 安装）不在 pnpm 工作区里，
  * 运行时拿不到 workspace:* 依赖，所以：
  *
@@ -44,7 +44,6 @@ const INLINE_WORKSPACE_PACKAGES = {
   "@woohaa3/contracts": path.join(WEB_DIR, "contracts"),
   "@woohaa3/agent-connections": path.join(WEB_DIR, "services", "agent-connections"),
   "@woohaa3/runtime-components": path.join(WEB_DIR, "runtime-components"),
-  "woohaa3-executor": path.resolve(WEB_DIR, "../packages/execution-runtime"),
   "@woohaa3/provider-sdk": path.join(WEB_DIR, "framework", "provider-sdk"),
   // pptask 是 Provider 的执行面（vendor 源码包）：受管 Provider 打包时按源码内联，扩展目录不必在工作区里。
   // 其自身依赖（ai、@ai-sdk/provider）从 pptask 目录的 node_modules 解析并一并内联。
@@ -66,7 +65,6 @@ export function declaredBackendExports(descriptor) {
   if (descriptor.bootstrap) throw new Error("build:backend 不支持 bootstrap 声明（受管扩展不得提供槽位实现）");
   if (descriptor.canvasContent) throw new Error("build:backend 不支持 canvasContent 声明（受管扩展不得提供画布内容端口）");
   if (descriptor.migrate) throw new Error("build:backend 不支持 migrate 声明（需要进程隔离支持）");
-  for (const entry of descriptor.executors ?? []) out.push({ field: "executors", subpath: entry.module, exportName: entry.export });
   if (descriptor.backend) out.push({ field: "backend", subpath: descriptor.backend.module ?? "./backend", exportName: descriptor.backend.factory });
   if (descriptor.hostPlugin) out.push({ field: "hostPlugin", subpath: descriptor.hostPlugin.module ?? "./backend", exportName: descriptor.hostPlugin.factory });
   if (descriptor.metadata) out.push({ field: "metadata", subpath: descriptor.metadata.module ?? "./shared", exportName: descriptor.metadata.export });

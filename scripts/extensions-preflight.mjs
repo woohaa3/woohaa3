@@ -284,7 +284,7 @@ export async function probeDeclaredExports(host) {
     return modules.get(file);
   };
   for (const registration of host.registrations ?? []) {
-    const probes = (registration.executors ?? []).map(entry => ({ what: "executors.export", module: entry.module, exportName: entry.export }));
+    const probes = [];
     if (registration.backend) {
       probes.push({ what: "backend.factory", module: registration.backend.module, exportName: registration.backend.factory });
     }
@@ -397,8 +397,8 @@ export async function preflightDirectory(dir, { managed = false, contracts = nul
     for (const native of findNativeModules(root)) {
       fail("MARKETPLACE_FORBIDDEN_DECLARATION", `受管扩展不得包含原生模块（可绕过子进程的出网守卫）：${native}`, "native-module");
     }
-    if (descriptor.hostPlugin || descriptor.backend || descriptor.executors?.length) {
-      const entries = [descriptor.hostPlugin?.module, descriptor.backend?.module, ...(descriptor.executors ?? []).map(entry => entry.module), descriptor.metadata?.module, ...(descriptor.publicRoutes ?? []).filter((route) => route.publicPathExport).map((route) => route.module)].filter(Boolean);
+    if (descriptor.hostPlugin || descriptor.backend) {
+      const entries = [descriptor.hostPlugin?.module, descriptor.backend?.module, descriptor.metadata?.module, ...(descriptor.publicRoutes ?? []).filter((route) => route.publicPathExport).map((route) => route.module)].filter(Boolean);
       for (const subpath of new Set(entries)) {
         if (!String(subpath).startsWith("./backend-dist/")) {
           fail("MARKETPLACE_FORBIDDEN_DECLARATION", `受管扩展的后端入口必须在 backend-dist/ 下（先 pack:extension）：${subpath}`, "hostPlugin.module");

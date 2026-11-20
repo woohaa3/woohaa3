@@ -35,8 +35,7 @@ import {
   attachRuntimePackage,
   assertPortableTree,
   linkRuntimePackage,
-  isExternalDesktopDependency,
-  copyNpmCli
+  isExternalDesktopDependency
 } from './lib/desktop-host-package.mjs';
 import { prepareWebHostNode, webNodeArtifact } from './lib/web-host-node.mjs';
 import { scanExtensions } from './lib/extension-scan.mjs';
@@ -681,31 +680,27 @@ export async function prepareWebHost({
   fs.copyFileSync(node.binary, nodeTarget);
   fs.chmodSync(nodeTarget, 0o755);
   if (node.license) fs.copyFileSync(node.license, path.join(output, 'node/NODE_LICENSE'));
-  // npm registry runtime 安装所需的 app-local npm CLI；与桌面装配同一份来源和口径。
-  const npmCli = copyNpmCli(node.extracted, path.join(output, 'tools'));
+  // Agent 运行时由 woohaa3-cli pkg.* 按锁定清单安装，不再随包携带独立的 npm CLI。
   const npmLock = assertRuntimeNpmLockCurrent({ clientRoot });
   fs.writeFileSync(path.join(output, 'runtime-npm-lock.json'), `${JSON.stringify(npmLock, null, 2)}\n`);
   const scriptAudit = auditRuntimeNpmScripts({ clientRoot, lock: npmLock });
   fs.writeFileSync(path.join(output, 'runtime-npm-scripts.audit.json'), `${JSON.stringify(scriptAudit, null, 2)}\n`);
-  // 与桌面同一份 CDN 缺省/组件版本锁（Web host 可能只用 npm registry，但缺省值必须一致）。
+  // 与桌面同一份 CDN 缺省/组件版本锁（供 runtime-components 策略与非 Agent 组件消费）。
   fs.copyFileSync(path.join(clientRoot, 'desktop/runtime-downloads.json'), path.join(output, 'runtime-downloads.json'));
   fs.copyFileSync(path.join(clientRoot, 'desktop/runtime-components.lock.json'), path.join(output, 'runtime-components.lock.json'));
 
   // 7) 启动器与清单
   fs.copyFileSync(path.join(layout.scriptsDir, 'web-host.mjs'), path.join(output, 'web-host.mjs'));
-  const executorBackend = process.env.WOOHAA3_EXECUTOR_BACKEND === 'cli' ? 'cli' : 'legacy';
   const cliSource = resolveWoohaa3CliBinary({ root: clientRoot, env: process.env });
-  let cliManifest = null;
-  if (cliSource && fs.existsSync(cliSource)) {
-    const cliDest = path.join(output, 'bin', process.platform === 'win32' ? 'woohaa3-cli.exe' : 'woohaa3-cli');
-    fs.mkdirSync(path.dirname(cliDest), { recursive: true });
-    fs.copyFileSync(cliSource, cliDest);
-    fs.chmodSync(cliDest, 0o755);
-    const cliSha256 = computeBinaryBuildDigest(cliDest);
-    cliManifest = { path: path.relative(output, cliDest).split(path.sep).join('/'), sha256: cliSha256 };
-  } else if (executorBackend === 'cli') {
-    throw new Error('WOOHAA3_EXECUTOR_BACKEND=cli 但未找到原生 woohaa3-cli 可执行文件');
+  if (!cliSource || !fs.existsSync(cliSource)) {
+    throw new Error('未找到原生 woohaa3-cli 可执行文件（请先构建或设置 WOOHAA3_CLI_BIN）');
   }
+  const cliDest = path.join(output, 'bin', process.platform === 'win32' ? 'woohaa3-cli.exe' : 'woohaa3-cli');
+  fs.mkdirSync(path.dirname(cliDest), { recursive: true });
+  fs.copyFileSync(cliSource, cliDest);
+  fs.chmodSync(cliDest, 0o755);
+  const cliSha256 = computeBinaryBuildDigest(cliDest);
+  const cliManifest = { path: path.relative(output, cliDest).split(path.sep).join('/'), sha256: cliSha256 };
 
   const artifact = webNodeArtifact();
   const manifest = {
@@ -717,10 +712,9 @@ export async function prepareWebHost({
     arch: process.arch,
     backend: { entry: 'backend.cjs', bytes: backend.size, modules: backend.modules },
     frontend: path.basename(frontendDir),
-    tools: { npm: path.relative(output, npmCli.npmCli).split(path.sep).join('/') },
     runtime: { npmLock: 'runtime-npm-lock.json' },
     extensions: installed,
-    ...(cliManifest ? { cli: cliManifest } : {}),
+    cli: cliManifest,
     // 版本标识：`--status` 与部署脚本靠它回答「目标机上跑的是哪一版」。
     // 部署脚本用 `--commit` 显式传入（与它校验的工作区一致），避免「打包时的 HEAD」
     // 与「部署脚本以为的版本」是两次取值、事后对不上。
@@ -732,7 +726,7 @@ export async function prepareWebHost({
   for (const map of ['backend.cjs.map']) fs.rmSync(path.join(output, map), { force: true });
 
   assertPortableTree(output);
-  return { output, node: nodeTarget, nodeVersion: artifact.version, backend, extensions: installed, npmCli: path.join(output, 'tools/npm/bin/npm-cli.js') };
+  return { output, node: nodeTarget, nodeVersion: artifact.version, backend, extensions: installed };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);

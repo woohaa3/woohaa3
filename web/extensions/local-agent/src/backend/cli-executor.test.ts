@@ -132,7 +132,6 @@ describe("local-agent CLI executor backend", () => {
     };
 
     const adapter = createLocalAgentConversationAdapter(codexAdapter, {
-      env: { WOOHAA3_EXECUTOR_BACKEND: "cli" },
       executor,
       service: service as any,
       tools,
@@ -239,7 +238,6 @@ describe("local-agent CLI executor backend", () => {
     };
 
     const adapter = createLocalAgentConversationAdapter(opencodeAdapter, {
-      env: { WOOHAA3_EXECUTOR_BACKEND: "cli" },
       executor,
       service: service as any,
       processManager: {} as any,
@@ -278,102 +276,5 @@ describe("local-agent CLI executor backend", () => {
       sessionId: "session-xyz"
     });
     expect(capturedPayload.threadId).toBeUndefined();
-  });
-
-  it("retains legacy path when WOOHAA3_EXECUTOR_BACKEND is not cli", async () => {
-    const codexAdapter = LOCAL_AGENT_ADAPTERS.find((a) => a.adapterId === "codex-appserver")!;
-    const record = makeRecord("codex-appserver");
-
-    const service = {
-      list: vi.fn(async () => [record]),
-      get: vi.fn(async () => record),
-      setStatus: vi.fn(async () => ({ ok: true as const, value: record })),
-      resolveNativeBinding: vi.fn(async () => null),
-      setNativeBinding: vi.fn(async () => ({ ok: true as const, value: record }))
-    };
-
-    const handle = {
-      key: "k",
-      adapterId: "codex-appserver",
-      owner: "user-1",
-      connectionId: "c",
-      kind: "http" as const,
-      loopbackUrl: "http://127.0.0.1:40000",
-      pid: 1234,
-      workDir: "/work",
-      configDir: "/config",
-      startedAt: Date.now()
-    };
-
-    const processManager: ProcessManager = {
-      probe: vi.fn(() => ({ ok: true as const, version: "1.0.0" })),
-      ensure: vi.fn(async () => handle),
-      get: vi.fn(() => null),
-      stop: vi.fn(),
-      stopAll: vi.fn(),
-      activeCount: () => 0
-    };
-
-    const fakeTransport: LocalAgentTransport = {
-      id: "codex-appserver",
-      probe: vi.fn(async () => ({ ok: true as const, version: "1.0.0" })),
-      run: vi.fn(async () => ({
-        ok: true as const,
-        outcome: {
-          status: "succeeded" as const,
-          assistantText: "legacy run ok"
-        }
-      }))
-    };
-
-    const executor: ApplicationExtensionExecutorFacade = {
-      run: vi.fn(),
-      cancel: vi.fn(),
-      query: vi.fn()
-    };
-
-    const adapter = createLocalAgentConversationAdapter(codexAdapter, {
-      env: { WOOHAA3_EXECUTOR_BACKEND: "legacy" },
-      executor,
-      service: service as any,
-      processManager,
-      transports: { "codex-appserver": fakeTransport },
-      argsFor: () => []
-    });
-
-    const prepared = buildTestPreparedTurn({
-      requestId: "req-legacy",
-      target: { canvasId: "canvas-1", mode: "world" },
-      prompt: "discuss",
-      tools: []
-    });
-
-    const outcome = await adapter.run({
-      owner: "user-1",
-      conversationId: "conv-1",
-      canvasId: "canvas-1",
-      requestId: "req-legacy",
-      turnId: "turn-legacy",
-      connection: {
-        connectionId: "conn-1",
-        adapterId: "codex-appserver",
-        configRevision: 1,
-        credentialEpoch: 1
-      },
-      history: [],
-      intent: { action: "discuss", canvasId: "canvas-1", mode: "world", prompt: "discuss" },
-      prepared,
-      signal: new AbortController().signal,
-      emit: vi.fn()
-    });
-
-    expect(outcome).toMatchObject({
-      status: "succeeded",
-      assistantText: "legacy run ok"
-    });
-    // Legacy path invokes processManager and transport, not executor.run
-    expect(processManager.ensure).toHaveBeenCalled();
-    expect(fakeTransport.run).toHaveBeenCalled();
-    expect(executor.run).not.toHaveBeenCalled();
   });
 });

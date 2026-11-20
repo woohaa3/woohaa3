@@ -60,14 +60,11 @@ const entryName = readArg("entry-name") ?? "index";
 
 const manifest = JSON.parse(await readFile(path.join(packageDir, "package.json"), "utf8"));
 
-const bundleWorkspace = process.argv.includes("--bundle-workspace") || entryName === "executor";
+const bundleWorkspace = process.argv.includes("--bundle-workspace");
 
 /**
  * 声明过的依赖默认 external；同时 external 其子路径（例如 `zustand/vanilla`）。
- * `executor` 入口由常驻 `woohaa3-executor` daemon 按文件摘要（`?revision=`）动态加载：
- * 若将 `workspace:*` 依赖留作裸说明符 external，daemon 进程内的 Node ESM 缓存会一直复用
- * 首次启动时的旧版工作区包（如 `@woohaa3/contracts`），导致新增导出时报 SyntaxError。
- * 因此 executor 产物内联 `workspace:*` 依赖，使每次构建随摘要一并生效。
+ * 指定 `--bundle-workspace` 时内联 `workspace:*` 依赖。
  */
 const declared = [
   ...Object.keys(manifest.dependencies ?? {}),

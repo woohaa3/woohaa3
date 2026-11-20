@@ -33,10 +33,36 @@ async function serve(
   return `http://127.0.0.1:${(server.address() as { port: number }).port}/api/runtime-components`;
 }
 
+function createMockCliClient() {
+  return {
+    call: vi.fn(),
+    list: vi.fn(async () => ({
+      available: true,
+      components: [
+        { id: "codex", version: "0.163.0", source: "system", status: "ready", available: true, entry: "/usr/local/bin/codex" },
+        { id: "claude", version: "0.1.0", source: "npm-registry", status: "uninstalled", available: false },
+        { id: "dsh", version: "0.2.0", source: "npm-registry", status: "installing", stage: "downloading", percent: 45, progress: { received: 45, total: 100 } }
+      ]
+    })),
+    status: vi.fn(async ({ id }: { id: string }) => ({ id, status: "ready" })),
+    install: vi.fn(async ({ id }: { id: string; async?: boolean }) => ({ id, status: "installing", ok: true })),
+    cancel: vi.fn(async ({ id }: { id: string }) => ({ id, cancelled: true, ok: true })),
+    remove: vi.fn(async ({ id }: { id: string }) => ({ id, removed: true, ok: true })),
+    probeLocal: vi.fn(async ({ id }: { id?: string }) => ({
+      id: id ?? "codex",
+      available: true,
+      source: "system",
+      executable_path: "/opt/codex",
+      path: "/opt/codex",
+      version: "0.163.0"
+    }))
+  } as unknown as CliPkgClient;
+}
+
 describe("desktop runtime component routes", () => {
   it("reports unavailable without starting any component outside desktop", async () => {
     const url = await serve();
-    expect(await (await fetch(url)).json()).toMatchObject({ available: false, components: [] });
+    expect(await (await fetch(url)).json()).toMatchObject({ available: false, installEnabled: false, components: [], message: "管理员未启用运行时安装" });
     expect((await fetch(`${url}/codex/install`, { method: "POST" })).status).toBe(409);
   });
 
@@ -50,110 +76,85 @@ describe("desktop runtime component routes", () => {
 
   it("rejects cross-origin installation and bounds configuration requests", async () => {
     const configure = vi.fn();
-    const url = await serve({ inspect: vi.fn(), configure });
+    const url = await serve({ inspect: vi.fn(), configure }, [], { cliPkgClient: createMockCliClient() });
     expect((await fetch(`${url}/codex/install`, { method: "POST", headers: { origin: "https://evil.example" } })).status).toBe(403);
     expect((await fetch(`${url}/codex/configure`, { method: "POST", body: "x".repeat(9000) })).status).toBe(413);
     expect(configure).not.toHaveBeenCalled();
   });
 
-  it("returns immediately for installs, deduplicates requests and explicitly cancels", async () => {
+  it("returns immediately for non-Agent installs, deduplicates requests and explicitly cancels", async () => {
     let signal: AbortSignal | undefined;
     const install = vi.fn((_id, options) => new Promise<void>((resolve) => { signal = options.signal; signal?.addEventListener("abort", () => resolve()); }));
-    const url = await serve({ inspect: vi.fn(), install });
-    expect((await fetch(`${url}/codex/install`, { method: "POST" })).status).toBe(202);
-    await fetch(`${url}/codex/install`, { method: "POST" });
+    const url = await serve({ inspect: vi.fn(), install }, [], { cliPkgClient: createMockCliClient() });
+    expect((await fetch(`${url}/model-renderer/install`, { method: "POST" })).status).toBe(202);
+    await fetch(`${url}/model-renderer/install`, { method: "POST" });
     expect(install).toHaveBeenCalledTimes(1);
-    await fetch(`${url}/codex/cancel`, { method: "POST" });
+    await fetch(`${url}/model-renderer/cancel`, { method: "POST" });
     expect(signal?.aborted).toBe(true);
   });
-});
 
-it.each(["COMPONENT_IN_USE", "COMPONENT_BUSY"])("reports %s as a recoverable conflict", async (code) => {
-  const url = await serve({ inspect: vi.fn(), remove: async () => { throw Object.assign(new Error("active operation"), { code }); } });
-  const response = await fetch(`${url}/codex/remove`, { method: "POST" });
-  expect(response.status).toBe(409);
-  expect(await response.json()).toMatchObject({ code });
-});
+  it.each(["COMPONENT_IN_USE", "COMPONENT_BUSY"])("reports %s as a recoverable conflict", async (code) => {
+    const mockClient = createMockCliClient();
+    (mockClient.remove as ReturnType<typeof vi.fn>).mockRejectedValueOnce(Object.assign(new Error("active operation"), { code }));
+    const url = await serve({ inspect: vi.fn(), remove: async () => { throw Object.assign(new Error("active operation"), { code }); } }, [], { cliPkgClient: mockClient });
+    const response = await fetch(`${url}/codex/remove`, { method: "POST" });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code });
 
-it("honors the desktop development origin allowlist without allowing arbitrary sites", async () => {
-  const configure = vi.fn();
-  const url = await serve({ inspect: vi.fn(), configure }, ["http://127.0.0.1:5174"]);
-  const response = await fetch(`${url}/codex/configure`, { method: "POST", headers: { origin: "http://127.0.0.1:5174" }, body: JSON.stringify({ source: "managed" }) });
-  expect(response.status).toBe(200);
-  expect(configure).toHaveBeenCalledTimes(1);
-});
-
-it("explains an unusable selected path while still listing working candidates", async () => {
-  const diagnose = vi.fn(async () => ({ error: "env: node: No such file or directory" }));
-  const discoverLocal = vi.fn(async () => [{ entry: "/opt/codex", version: "0.163.0", source: "local", kind: "executable" }]);
-  const url = await serve({ inspect: vi.fn(), diagnose, discoverLocal });
-  const response = await fetch(`${url}/codex/discover`, { method: "POST", body: JSON.stringify({ path: "/Users/me/bin/codex" }) });
-  expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({
-    candidates: [{ entry: "/opt/codex" }],
-    selected: { path: "/Users/me/bin/codex", error: expect.stringContaining("node") }
+    const rendererRes = await fetch(`${url}/model-renderer/remove`, { method: "POST" });
+    expect(rendererRes.status).toBe(409);
+    expect(await rendererRes.json()).toMatchObject({ code });
   });
-  expect(diagnose).toHaveBeenCalledWith("codex", "/Users/me/bin/codex");
-  // A working path needs no explanation, and an empty body must not be rejected as over-sized.
-  diagnose.mockResolvedValueOnce({ entry: "/opt/codex", version: "0.163.0", source: "local", kind: "executable" } as never);
-  expect(await (await fetch(`${url}/codex/discover`, { method: "POST" })).json()).toEqual({ candidates: [{ entry: "/opt/codex", version: "0.163.0", source: "local", kind: "executable" }] });
-});
 
-it("explains a disabled install policy instead of claiming desktop-only", async () => {
-  const url = await serve();
-  expect(await (await fetch(url)).json()).toMatchObject({ available: false, installEnabled: false, message: "管理员未启用运行时安装" });
-});
-
-it("exposes the npm registry policy and accepts switching a component to it", async () => {
-  const configure = vi.fn(async () => ({ id: "dsh", version: "0.2.2-rc.1", source: "npm-registry", configured: true, status: "missing" }));
-  const url = await serve({
-    configPath: "/tmp/config.json",
-    inspect: vi.fn(),
-    configure,
-    list: vi.fn(async () => [{ id: "dsh", version: "0.2.2-rc.1", source: "npm-registry", configured: true, status: "missing", engine: "dsh-agent-sdk", registry: "https://registry.npmjs.org/" }]),
-    policy: () => ({ installEnabled: true, sources: ["npm-registry", "managed", "local"], registry: "https://registry.npmjs.org/" })
+  it("honors the desktop development origin allowlist without allowing arbitrary sites", async () => {
+    const configure = vi.fn();
+    const url = await serve({ inspect: vi.fn(), configure }, ["http://127.0.0.1:5174"], { cliPkgClient: createMockCliClient() });
+    const response = await fetch(`${url}/codex/configure`, { method: "POST", headers: { origin: "http://127.0.0.1:5174" }, body: JSON.stringify({ source: "managed" }) });
+    expect(response.status).toBe(200);
+    expect(configure).toHaveBeenCalledTimes(1);
   });
-  const snapshot = await (await fetch(url)).json();
-  expect(snapshot.available).toBe(true);
-  expect(snapshot.policy).toMatchObject({ installEnabled: true, registry: "https://registry.npmjs.org/" });
-  expect(snapshot.components[0]).toMatchObject({ id: "dsh", source: "npm-registry", engine: "dsh-agent-sdk" });
-  expect((await fetch(`${url}/dsh/configure`, { method: "POST", body: JSON.stringify({ source: "npm-registry" }) })).status).toBe(200);
-  expect(configure).toHaveBeenCalledWith("dsh", { source: "npm-registry" });
-  expect((await fetch(`${url}/dsh/configure`, { method: "POST", body: JSON.stringify({ source: "arbitrary" }) })).status).toBe(400);
+
+  it("explains an unusable selected path while still listing working candidates", async () => {
+    const mockClient = createMockCliClient();
+    const diagnose = vi.fn(async () => ({ error: "env: node: No such file or directory" }));
+    const url = await serve({ inspect: vi.fn(), diagnose }, [], { cliPkgClient: mockClient });
+    const response = await fetch(`${url}/codex/discover`, { method: "POST", body: JSON.stringify({ path: "/Users/me/bin/codex" }) });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      candidates: [{ entry: "/opt/codex" }],
+      selected: { path: "/Users/me/bin/codex", error: expect.stringContaining("node") }
+    });
+    expect(diagnose).toHaveBeenCalledWith("codex", "/Users/me/bin/codex");
+    // An empty body must not be rejected as over-sized.
+    expect(await (await fetch(`${url}/codex/discover`, { method: "POST" })).json()).toEqual({
+      candidates: [{ entry: "/opt/codex", version: "0.163.0", source: "local", kind: "executable" }]
+    });
+  });
+
+  it("exposes policy and validates configure source values", async () => {
+    const configure = vi.fn(async () => ({ id: "dsh", version: "0.2.2-rc.1", source: "npm-registry", configured: true, status: "missing" }));
+    const url = await serve({
+      configPath: "/tmp/config.json",
+      inspect: vi.fn(),
+      configure,
+      list: vi.fn(async () => []),
+      policy: () => ({ installEnabled: true, sources: ["managed", "local"], registry: "https://registry.npmjs.org/" })
+    }, [], { cliPkgClient: createMockCliClient() });
+    const snapshot = await (await fetch(url)).json();
+    expect(snapshot.available).toBe(true);
+    expect(snapshot.policy).toMatchObject({ installEnabled: true, registry: "https://registry.npmjs.org/" });
+    expect((await fetch(`${url}/dsh/configure`, { method: "POST", body: JSON.stringify({ source: "npm-registry" }) })).status).toBe(200);
+    expect(configure).toHaveBeenCalledWith("dsh", { source: "npm-registry" });
+    expect((await fetch(`${url}/dsh/configure`, { method: "POST", body: JSON.stringify({ source: "arbitrary" }) })).status).toBe(400);
+  });
 });
 
-describe("WOOHAA3_EXECUTOR_BACKEND === 'cli' mode with mock cliPkgClient", () => {
-  function createMockCliClient() {
-    return {
-      call: vi.fn(),
-      list: vi.fn(async () => ({
-        available: true,
-        components: [
-          { id: "codex", version: "0.163.0", source: "system", status: "ready", available: true, entry: "/usr/local/bin/codex" },
-          { id: "claude", version: "0.1.0", source: "npm-registry", status: "uninstalled", available: false },
-          { id: "dsh", version: "0.2.0", source: "npm-registry", status: "installing", stage: "downloading", percent: 45, progress: { received: 45, total: 100 } }
-        ]
-      })),
-      status: vi.fn(async ({ id }: { id: string }) => ({ id, status: "ready" })),
-      install: vi.fn(async ({ id }: { id: string; async?: boolean }) => ({ id, status: "installing", ok: true })),
-      cancel: vi.fn(async ({ id }: { id: string }) => ({ id, cancelled: true, ok: true })),
-      remove: vi.fn(async ({ id }: { id: string }) => ({ id, removed: true, ok: true })),
-      probeLocal: vi.fn(async ({ id }: { id?: string }) => ({
-        id: id ?? "codex",
-        available: true,
-        source: "system",
-        executable_path: "/opt/codex",
-        path: "/opt/codex",
-        version: "0.163.0"
-      }))
-    } as unknown as CliPkgClient;
-  }
-
+describe("default woohaa3-cli pkg.* proxy mode", () => {
   it("merges Agent CLI components from pkg.list with non-Agent components from manager.list()", async () => {
     const mockClient = createMockCliClient();
     const manager = {
       configPath: "/tmp/runtime-config.json",
-      policy: () => ({ installEnabled: true, sources: ["npm-registry", "managed", "local"], registry: null }),
+      policy: () => ({ installEnabled: true, sources: ["managed", "local"], registry: null }),
       list: vi.fn(async () => [
         { id: "model-renderer", version: "1.0.0", source: "managed", status: "ready" },
         // Manager's own copy of codex must be superseded by pkg.list
@@ -162,7 +163,7 @@ describe("WOOHAA3_EXECUTOR_BACKEND === 'cli' mode with mock cliPkgClient", () =>
       inspect: vi.fn()
     };
 
-    const url = await serve(manager, [], { backend: "cli", cliPkgClient: mockClient });
+    const url = await serve(manager, [], { cliPkgClient: mockClient });
     const response = await fetch(url);
     expect(response.status).toBe(200);
 
@@ -194,10 +195,10 @@ describe("WOOHAA3_EXECUTOR_BACKEND === 'cli' mode with mock cliPkgClient", () =>
       install: managerInstall,
       remove: managerRemove,
       configure: managerConfigure,
-      policy: () => ({ installEnabled: true, sources: ["npm-registry", "managed", "local"], registry: null })
+      policy: () => ({ installEnabled: true, sources: ["managed", "local"], registry: null })
     };
 
-    const url = await serve(manager, [], { backend: "cli", cliPkgClient: mockClient });
+    const url = await serve(manager, [], { cliPkgClient: mockClient });
 
     // 1. install
     const installRes = await fetch(`${url}/codex/install`, { method: "POST" });
@@ -252,7 +253,7 @@ describe("WOOHAA3_EXECUTOR_BACKEND === 'cli' mode with mock cliPkgClient", () =>
       policy: () => ({ installEnabled: true, sources: ["managed", "local"], registry: null })
     };
 
-    const url = await serve(manager, [], { backend: "cli", cliPkgClient: mockClient });
+    const url = await serve(manager, [], { cliPkgClient: mockClient });
 
     // 1. install model-renderer
     const installRes = await fetch(`${url}/model-renderer/install`, { method: "POST" });
@@ -285,7 +286,7 @@ describe("WOOHAA3_EXECUTOR_BACKEND === 'cli' mode with mock cliPkgClient", () =>
       policy: () => ({ installEnabled: false, sources: ["managed", "local"], registry: null })
     };
 
-    const url = await serve(manager, [], { backend: "cli", cliPkgClient: mockClient });
+    const url = await serve(manager, [], { cliPkgClient: mockClient });
 
     // GET reports available: false and installEnabled: false with message
     const getRes = await fetch(url);
@@ -303,8 +304,8 @@ describe("WOOHAA3_EXECUTOR_BACKEND === 'cli' mode with mock cliPkgClient", () =>
   });
 });
 
-describe("end-to-end integration with real local UDS JSON-RPC server in cli mode", () => {
-  it("interacts with a real JSON-RPC 2.0 Unix Domain Socket daemon using identity.json v2", async () => {
+describe("end-to-end integration with real local UDS JSON-RPC server", () => {
+  it("interacts with a real JSON-RPC 2.0 Unix Domain Socket daemon using identity.json v2 by default", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "woohaa-uds-test-"));
     const runtimeDir = path.join(tmpDir, "runtime");
     fs.mkdirSync(runtimeDir, { recursive: true });
@@ -379,10 +380,7 @@ describe("end-to-end integration with real local UDS JSON-RPC server in cli mode
       policy: () => ({ installEnabled: true, sources: ["managed", "local"], registry: null })
     };
 
-    const url = await serve(manager, [], {
-      backend: "cli",
-      stateDir: tmpDir
-    });
+    const url = await serve(manager, [], { stateDir: tmpDir });
 
     // 1. GET /api/runtime-components merges UDS codex + manager model-renderer
     const getRes = await fetch(url);
@@ -414,34 +412,5 @@ describe("end-to-end integration with real local UDS JSON-RPC server in cli mode
       candidates: [{ entry: "/uds/bin/codex", version: "0.163.0", source: "local", kind: "executable" }]
     });
     expect(rpcCalls).toContainEqual({ method: "pkg.probeLocal", params: { id: "codex" } });
-  });
-
-  it("activates cli mode when process.env.WOOHAA3_EXECUTOR_BACKEND === 'cli'", async () => {
-    const previousEnv = process.env.WOOHAA3_EXECUTOR_BACKEND;
-    process.env.WOOHAA3_EXECUTOR_BACKEND = "cli";
-    cleanups.push(() => {
-      if (previousEnv === undefined) delete process.env.WOOHAA3_EXECUTOR_BACKEND;
-      else process.env.WOOHAA3_EXECUTOR_BACKEND = previousEnv;
-    });
-
-    const mockClient = {
-      list: vi.fn(async () => ({ available: true, components: [{ id: "codex", status: "ready" }] })),
-      install: vi.fn(async () => ({ id: "codex", ok: true })),
-      cancel: vi.fn(),
-      remove: vi.fn(),
-      probeLocal: vi.fn()
-    } as unknown as CliPkgClient;
-
-    const manager = {
-      inspect: vi.fn(),
-      list: vi.fn(async () => []),
-      policy: () => ({ installEnabled: true, sources: ["managed", "local"], registry: null })
-    };
-
-    // Note: backend is not explicitly passed, but cliPkgClient is provided
-    const url = await serve(manager, [], { cliPkgClient: mockClient });
-    const response = await fetch(`${url}/codex/install`, { method: "POST" });
-    expect(response.status).toBe(202);
-    expect(mockClient.install).toHaveBeenCalledWith({ id: "codex", async: true });
   });
 });

@@ -13,6 +13,7 @@
 | **渲染器** | `bevy`：浏览器 WASM 或桌面原生离屏/画布 | 持久画布、业务规则 |
 | **桌面壳** | `desktop`：Tauri 窗口、应用生命周期、随包宿主 | 画布数据、媒体、扩展逻辑 |
 | **扩展** | `web/extensions/*` 与 `extensions/*` 的独立包 | 宿主内置插件 |
+| **执行底座** | 独立 `woohaa3-cli` 仓的原生 Rust daemon（Agent 推理、`proc.*`、`workspace.*`、`pkg.*`） | 本仓内的某个 service 包 |
 | **服务端** | 可选远端（经 `remote-server` 扩展接入） | 本机宿主 |
 
 浏览器与桌面共用同一套前端与本机宿主。浏览器用 Bevy WASM；桌面用原生 Bevy 画布。桌面壳只拥有窗口与进程生命周期，数据面仍归本机宿主。
@@ -36,7 +37,6 @@ Canvas          ──只读 Yjs WebSocket──►  前端
 | [web/frontend](web/frontend) | React / Cordis 界面、浏览器适配、画布运行时集成、公共 `extension-api` |
 | [web/backend](web/backend) | 本机宿主装配根、路由聚合、端口适配、扩展清单 |
 | [web/services](web/services) | 领域服务实现：canvas / task / media / application / mcp / telemetry / agent-connections |
-| [packages/execution-runtime](packages/execution-runtime) | 独立执行运行时 `woohaa3-executor`：本机 Agent/任务 daemon、进程监管、prepared turn 执行、事件 cursor 与 CLI；不拥有角色准备、画布授权或 Task 领域账本 |
 | [web/extensions](web/extensions) | 公开扩展源码（前端 + 后端同目录）；该目录下的每个扩展都进入发布装配与桌面发行包 |
 | [web/framework](web/framework) / [web/test-fixtures](web/test-fixtures) | 非插件的共享框架包（`provider-sdk`、`runtime-foundation`）与仅测试用的样例包，不在扩展扫描根内 |
 | [extensions](extensions) | 第二扩展根（预构建产物，如 PhotoCraft）。与 `web/extensions` 由同一次启动扫描读取 |
@@ -189,7 +189,12 @@ WOOHAA_REVIEW_CDP_URL=http://<复核机>:9222 pnpm -C web run e2e
   `*-chromium-linux.png` 并存；改基线必须回同一台复核机重生成。
 - 新增 spec 不要写 `import { test, expect } from "@playwright/test"`，否则会绕过这套通道。
 
-### 运行期故障排查与常驻 Executor 边界
+### 运行期故障排查与原生 `woohaa3-cli` 边界
 
 - **先查当前工作区日志与后端状态接口**：多 worktree 并存时，先核对当前目录对应的 `.local/atc-dev.log`（或 `.local/devsvr.log`）、监听端口与 `WOOHAA3_BASE_PATH`，再请求 `/api/extensions`、`/api/agent-conversations/connections` 确认后端 `actualState`，禁止跨 worktree 混看端口或在未确认后端状态前盲跑浏览器脚本。
-- **常驻 `woohaa3-executor` 的模块缓存**：`woohaa3-executor` daemon 跨 dev 重启常驻，按 `?revision=<sha256>` 加载扩展 `dist/executor.js`；`executor` 产物必须内联 `workspace:*` 依赖（`build-package.mjs` 的 `--entry-name executor`），避免命中 daemon 进程内旧版 `@woohaa3/*` 的 Node ESM 缓存。修改 `execution-runtime` 自身代码后须显式执行 `woohaa3-executor runtime stop` 重启 daemon。
+- **原生 `woohaa3-cli` daemon 与宿主边界**：Agent 执行由独立 `woohaa3-cli` 仓的原生 Rust daemon 承接，本仓不再有 Node 执行器、`dist/executor.js` 动态加载或扩展 `executors` 声明。排障要点：
+  - **生命周期分离**：daemon 是 workspace 级独立实例，dev server 与宿主重启只重连、不终止它。[agent-runtime-supervisor-host.mjs](scripts/lib/agent-runtime-supervisor-host.mjs) 先校验 `<runtimeDir>/identity.json`（`schemaVersion: 2`，目录 `0700`、文件 `0600`）并 `ping`，匹配就复用，缺失才 detached 拉起。
+  - **找不到 daemon 先看二进制**：二进制定位顺序是 `WOOHAA3_CLI_BIN` → 随包路径 → 本地 `woohaa3-cli/target/{release,debug}` → `PATH`（[woohaa3-cli-binary.mjs](scripts/lib/woohaa3-cli-binary.mjs)）；报「缺少原生 woohaa3-cli 可执行文件」时先编译或显式指路，不要去找旧 JS 入口。
+  - **升级按摘要 drain**：随包二进制的 SHA-256 写入 `runtime-build` 标记，摘要变化时先 `woohaa3-cli daemon stop --state <dir> --workspace <key>` 排空旧实例再拉起新版；普通关闭或热重载只停探活。
+  - **后端开关**：`pnpm dev`（经 whdev 启动）缺省注入 `WOOHAA3_EXECUTOR_BACKEND=cli`；直接跑 `scripts/dev.mjs` 或尚未切换缺省值的宿主仍按 `legacy` 解析（`executor-backend.ts` 的 `resolveExecutorBackend`），切换缺省值后删掉 legacy 分支。宿主侧客户端是 [cli-executor-client.ts](web/services/application-service/src/extensions/cli-executor-client.ts) 的薄 JSON-RPC 2.0 适配。
+  - **Agent CLI 安装归 `woohaa3-pkg`**：`codex` / `claude` / `dsh` / `opencode` 的锁定安装与缓存由 `woohaa3-cli` 的 `pkg.*` RPC 独占，`/api/runtime-components/*` 只做转发；本仓没有自己的 Agent CLI npm 安装器，`model-renderer` 等非 Agent 组件仍走 `web/runtime-components`。

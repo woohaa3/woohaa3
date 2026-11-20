@@ -86,9 +86,7 @@ export const HOST_SERVICE_ABI = Object.freeze({
    *
    * 首版登记为 1：与 `authoringTools` 一样是「已在上下文上暴露但漏登记」的补齐。
    */
-  diagnostics: 1,
-  /** `ctx.executors`：独立执行模块注册（可选面）。 */
-  executors: 1
+  diagnostics: 1
 } as const satisfies HostServiceRequirement);
 
 export type HostServiceName = keyof typeof HOST_SERVICE_ABI;

@@ -10,22 +10,6 @@ pnpmfileChecksum: sha256-PVihiLwKgkIWWo4DgSxVWqARFLsPTxpQlCdUxYGeOZ0=
 
 importers:
 
-  ../../packages/execution-runtime:
-    dependencies:
-      '@woohaa3/contracts':
-        specifier: workspace:*
-        version: link:../../web/contracts
-    devDependencies:
-      '@types/node':
-        specifier: ^22.15.3
-        version: 22.20.4
-      typescript:
-        specifier: ^7.0.2
-        version: 7.0.2
-      vitest:
-        specifier: ^2.0.0
-        version: 2.1.9(@types/node@22.20.4)(jsdom@30.1.1)(lightningcss@1.33.0)(msw@2.15.0(@types/node@22.20.4)(typescript@7.0.2))
-
   ../../web:
     devDependencies:
       '@playwright/test':
@@ -363,9 +347,6 @@ importers:
       react:
         specifier: ^18.3.1
         version: 18.3.1
-      woohaa3-executor:
-        specifier: workspace:*
-        version: link:../../../packages/execution-runtime
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: 4.1.0
@@ -437,9 +418,6 @@ importers:
       react:
         specifier: ^18.3.1
         version: 18.3.1
-      woohaa3-executor:
-        specifier: workspace:*
-        version: link:../../../packages/execution-runtime
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: 4.1.0
@@ -655,9 +633,6 @@ importers:
       react:
         specifier: ^18.3.1
         version: 18.3.1
-      woohaa3-executor:
-        specifier: workspace:*
-        version: link:../../../packages/execution-runtime
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: 4.1.0
@@ -982,9 +957,6 @@ importers:
       mongodb:
         specifier: ^6.12.0
         version: 6.21.0
-      woohaa3-executor:
-        specifier: workspace:*
-        version: link:../../../packages/execution-runtime
     devDependencies:
       '@types/node':
         specifier: ^22.15.3

@@ -13,7 +13,7 @@ export const OAUTH_AGENT_PLUGIN_METADATA: ApplicationExtensionMetadata = {
   extensionId: OAUTH_AGENT_PLUGIN_ID,
   name: "OAuth Agent 来源",
   description: "个人 OAuth 授权与连接；3D 生成面板由宿主内置（design D10）。",
-  version: "1.0.2",
+  version: "1.1.0",
   managementScope: "site",
   defaultEnabled: true,
   host: "backend",
@@ -56,8 +56,8 @@ export const OAUTH_AGENT_GENERATION_ROLE_IDS = {
   model3d: "standard-agent-roles/model-author"
 } as const;
 
-/** 是否使用基于 woohaa3-cli 的执行器后端。 */
-export function isCliExecutorBackend(env?: Record<string, string | undefined>): boolean {
-  return (env?.WOOHAA3_EXECUTOR_BACKEND ?? process.env.WOOHAA3_EXECUTOR_BACKEND) === "cli";
+/** 是否使用基于 woohaa3-cli 的执行器后端（硬切换后恒为 true）。 */
+export function isCliExecutorBackend(_env?: Record<string, string | undefined>): boolean {
+  return true;
 }
 

@@ -89,48 +89,26 @@ DashScope 的 `/api/v1/models` 与 OpenAI 兼容 `/compatible-mode/v1/models` �
 （官方自带输出上限、输入模态与思考档位），执行只有 `/v1/chat/completions`。思考模式用
 `thinking.type` 开合、档位用 `reasoning_effort`，并只转发目录声明过的档位。
 
-## 独立 executor 扩展
+## Agent 来源扩展与执行器
 
-模型提供商扩展负责两部分：宿主 backend 提供登录/连接配置、模型目录和 `AgentConversationAdapter`；executor 模块提供实际推理。SDK、OAuth 与 App Server 都使用这个拆分，角色仍由独立 AgentRole 贡献，executor 只消费准备好的回合。
+模型提供商扩展负责两部分：宿主 backend 提供登录/连接配置、模型目录和 `AgentConversationAdapter`；推理执行直接交由原生 `woohaa3-cli` daemon 单轨运行。SDK、OAuth 与 App Server 均使用标准化 `turn.run` 经 Host Bridge 动态回调凭据与授权，角色由独立 AgentRole 贡献，不再使用独立 Node `executors` 模块。
 
-在 `extension.json` 中保留完整 `site` 元数据，并声明：
+在 `extension.json` 中保留完整 `site` 元数据，并声明后端模块：
 
 ```json
 {
-  "backend": { "module": "./backend", "factory": "createBackend" },
-  "executors": [
-    { "id": "vendor-agent", "module": "./executor", "export": "createExecutor" }
-  ]
+  "backend": { "module": "./backend", "factory": "createBackend" }
 }
 ```
 
-`module` 必须是包内相对子路径，并通过 `package.json.exports` 指向对应产物。同包各模块的具名导出不能重名（单文件产物会拒绝冲突）。独立构建应生成 executor 入口；`build:backend` / `pack:extension` 会把声明的工厂一起导出到 `backend-dist/entry.mjs`，`.wxt` 安装预检会核对导出。工厂应无启动副作用，资源在回合内创建并在 `finally` 释放：
-
-```ts
-import type { Executor } from "woohaa3-executor/protocol";
-
-export function createExecutor(): Executor {
-  return {
-    id: "vendor-agent",
-    kind: "agent",
-    async run(turn, context) {
-      if (!turn.prepared || !context.host) throw new Error("Missing prepared turn or host lease");
-      const credential = await context.host.call<string>("vendor.access-token");
-      // 用该凭据调用提供商 SDK / App Server，传入 context.signal；
-      // context.emit(type, payload) 只发布可持久化的公开进度，禁止发送凭据。
-      return { status: "succeeded", result: { message: "completed" } };
-    }
-  };
-}
-```
-
-示例中的 SDK 调用需由扩展实现。宿主 backend 在 `activate(host)` 中取 `host.services.executor`；缺失时拒绝执行。可信 adapter 的 `run(input)` 调用：
+`module` 必须是包内相对子路径，并通过 `package.json.exports` 指向对应产物。宿主 backend 在 `activate(host)` 中取 `host.services.executor`；缺失时拒绝执行。可信 adapter 的 `run(input)` 直接向 `woohaa3-cli` 提交标准化 `turn.run`，并经 Host Bridge 提供临时凭据与工具授权：
 
 ```ts
 return executor.run({
   executor: "vendor-agent", owner: input.owner, requestId: input.requestId,
   prepared: input.prepared, payload: { model: input.intent.model },
   signal: input.signal,
+  hostMethods: ["vendor.access-token"],
   hostCall: async method => {
     if (method !== "vendor.access-token") throw new Error("Unknown host method");
     return readCredentialForTrustedOwner(input.owner);
@@ -141,9 +119,7 @@ return executor.run({
 
 这里的凭据读取和进度发布由扩展自己的宿主适配层实现。owner、连接版本、授权目标与工具集合必须来自可信宿主回合；`hostCall` 对每个方法单独校验，不接受 daemon 参数替换身份或扩大权限。凭据只经该临时端口读取，不能塞进 `payload`、事件或结果。`query/cancel` 使用相同 executor、owner、requestId；取消会撤销端口权限并等执行清理完成。
 
-激活时自动注册模块，调用前确认 daemon 已装配；daemon 重启后的新请求会重新注册，旧回合保持中断记录。释放 activation 时拒绝新请求、取消和排空在途执行、撤销回合端口、注销模块；升级按独立 activation 身份与制品摘要加载。站点控制面若因已有领域工作而处于 draining，会先保留该 activation 供收尾。没有 daemon 或模块加载失败直接报错，没有宿主执行回退。
-
-凭据存储、工具授权、Canvas 提交和会话账本留在宿主；推理、流、取消和执行 journal 在 daemon。模块运行可信 Node 代码，独立进程不提供代码沙箱。现有实现见 `sdk-agent/src/backend/{execution-client,executor}.ts`、`oauth-agent/src/backend/{execution-client,executor}.ts` 和 `local-agent/src/backend/executor.ts`。
+凭据存储、工具授权、Canvas 提交和会话账本留在宿主；推理、流、取消和执行 journal 在 `woohaa3-cli` daemon。现有实现见 `sdk-agent/src/backend/execution-client.ts`、`oauth-agent/src/backend/execution-client.ts` 和 `local-agent/src/backend/local-agent-connections.ts`。
 
 ## 前端入口与 metadata
 

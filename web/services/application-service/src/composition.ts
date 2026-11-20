@@ -92,7 +92,7 @@ export type ApplicationServiceOptions = {
    */
   roleBindings?: { textAuthor?: string };
   /**
-   * 独立执行器（woohaa3-executor）接入：只对列出的 adapter 走 daemon turn.run，
+   * 独立执行器（woohaa3-cli）接入：只对列出的 adapter 走 daemon turn.run，
    * daemon 未配置或不可用时明确失败，不提供进程内执行回退。
    */
   agentRuntime?: HostRuntimeOptions;

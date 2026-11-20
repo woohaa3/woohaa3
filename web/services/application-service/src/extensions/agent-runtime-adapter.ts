@@ -12,11 +12,11 @@ import type {
 } from "@woohaa3/contracts";
 import type { AgentConnectionRegistry } from "./agent-connection-registry.js";
 import { createHash } from "node:crypto";
-import type { RuntimeEvent } from "woohaa3-executor/protocol";
 import {
   createUnifiedExecutorClient,
   followUnifiedTurn,
   type ExecutorBackendMode,
+  type RuntimeEvent,
   type UnifiedTurnView
 } from "./executor-backend.js";
 
@@ -25,7 +25,7 @@ export type HostRuntimeOptions = {
   token: string;
   workspaceKey: string;
   executor: string;
-  /** 可选覆盖执行器后端模式；缺省按 `WOOHAA3_EXECUTOR_BACKEND` 解析。 */
+  /** 执行器后端模式（当前固定为 `"cli"`）。 */
   backend?: ExecutorBackendMode;
   /** `cli` 模式下可选的状态目录（用于解析 `<stateDir>/runtime/identity.json`）。 */
   stateDir?: string;
@@ -189,7 +189,7 @@ export function createRuntimeConversationAdapter(
     const executionId = runtimeTurnId(input.owner, input.requestId);
     const existing = await client.queryTurn(executionId).catch(() => null);
     if (!existing) return null;
-    if (client.backend === "cli" && existing.status !== "succeeded" && existing.status !== "failed" && existing.status !== "cancelled") {
+    if (existing.status !== "succeeded" && existing.status !== "failed" && existing.status !== "cancelled") {
       await client.adoptTurn({
         turnId: executionId,
         ownerId: options.workspaceKey,

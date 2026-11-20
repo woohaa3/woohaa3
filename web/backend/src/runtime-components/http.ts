@@ -13,7 +13,6 @@ const PREFIX = "/api/runtime-components";
 export type RuntimeComponentsHandlerOptions = {
   getManager?: () => Manager | undefined;
   allowedOrigins?: readonly string[];
-  backend?: "legacy" | "cli";
   cliPkgClient?: CliPkgClient;
   identityPath?: string;
   stateDir?: string;
@@ -55,14 +54,16 @@ function normalizeCliComponent(c: {
   };
 }
 
-/** Installs outlive HTTP requests; cancelling is always an explicit action. */
+/**
+ * Runtime components HTTP facade:
+ * - Agent CLI components (`codex` / `claude` / `dsh` / `opencode`) proxy to `woohaa3-cli pkg.*`;
+ * - Non-Agent desktop components (`model-renderer`) stay on `@woohaa3/runtime-components` manager.
+ * Installs outlive HTTP requests; cancelling is always an explicit action.
+ */
 export function createRuntimeComponentsHandler(options: RuntimeComponentsHandlerOptions = {}) {
   const installs = new Map<string, AbortController>();
   const originGuard = createOriginGuard(options.allowedOrigins);
   const getManager = options.getManager ?? getRuntimeComponentManager;
-
-  const isCliMode = options.backend === "cli"
-    || (options.backend === undefined && (process.env.WOOHAA3_EXECUTOR_BACKEND === "cli" || options.cliPkgClient !== undefined));
 
   let resolvedCliClient = options.cliPkgClient;
   const getCliClient = (): CliPkgClient => {
@@ -102,27 +103,16 @@ export function createRuntimeComponentsHandler(options: RuntimeComponentsHandler
       const installDisabled = manager.policy ? manager.policy().installEnabled === false : false;
 
       if (pathname === PREFIX && req.method === "GET") {
-        if (isCliMode) {
-          const cliListResult = await getCliClient().list();
-          const cliComponents = (cliListResult.components ?? []).map(normalizeCliComponent);
-          const managerComponents = manager.list ? (await manager.list()).filter((c) => !AGENT_CLI_COMPONENTS.has(c.id)) : [];
-          const agentList = cliComponents.filter((c) => AGENT_CLI_COMPONENTS.has(c.id));
-          const components = [...agentList, ...managerComponents];
-          send(200, {
-            available: !installDisabled,
-            ...(installDisabled ? { installEnabled: false, message: "管理员未启用运行时安装" } : {}),
-            ...(manager.policy ? { policy: manager.policy() } : {}),
-            components,
-            configPath: manager.configPath
-          });
-          return true;
-        }
-
+        const cliListResult = await getCliClient().list();
+        const cliComponents = (cliListResult.components ?? []).map(normalizeCliComponent);
+        const managerComponents = manager.list ? (await manager.list()).filter((c) => !AGENT_CLI_COMPONENTS.has(c.id)) : [];
+        const agentList = cliComponents.filter((c) => AGENT_CLI_COMPONENTS.has(c.id));
+        const components = [...agentList, ...managerComponents];
         send(200, {
           available: !installDisabled,
           ...(installDisabled ? { installEnabled: false, message: "管理员未启用运行时安装" } : {}),
           ...(manager.policy ? { policy: manager.policy() } : {}),
-          components: await manager.list(),
+          components,
           configPath: manager.configPath
         });
         return true;
@@ -132,7 +122,7 @@ export function createRuntimeComponentsHandler(options: RuntimeComponentsHandler
       if (!match || req.method !== "POST") { send(405, { message: "不支持的组件操作" }); return true; }
       const [, id, action] = match as unknown as [string, string, string];
 
-      const isAgentCli = isCliMode && AGENT_CLI_COMPONENTS.has(id);
+      const isAgentCli = AGENT_CLI_COMPONENTS.has(id);
 
       if (!isAgentCli) {
         // Validate id against the lock before creating background state.

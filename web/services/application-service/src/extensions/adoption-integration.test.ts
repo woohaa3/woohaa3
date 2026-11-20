@@ -1,5 +1,6 @@
 /**
- * 后端重启接管集成回归（change: 2026-11-10-split-agent-runtime-lifecycle，任务 6.1）。
+ * 后端重启接管集成回归（change: 2026-11-10-split-agent-runtime-lifecycle，任务 6.1；
+ * 迁移至原生 `woohaa3-cli` JSON-RPC 2.0 协议）。
  *
  * 真实链路：独立 daemon 执行回合 → 旧宿主只消费到 cursor 1 后「退出」→ 新宿主重开同一
  * SQLite、`reconcileUnknown()` 按 turn authority 接管，从 cursor 继续到终态。
@@ -9,12 +10,12 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentConversationAdapter, PreparedAgentRoleTurn } from "@woohaa3/contracts";
-import { startExecutorDaemon } from "../../../../../packages/execution-runtime/src/daemon.js";
-import { createExecutorClient } from "woohaa3-executor/client";
 import { createSqliteAgentConversationStore } from "../repository/agent-conversation-repository.js";
 import { createAgentConversationService } from "./agent-conversation-service.js";
 import { createAgentAdapterRegistry } from "./agent-adapter-registry.js";
 import { createRuntimeConversationAdapter, runtimeTurnId } from "./agent-runtime-adapter.js";
+import { createCliExecutorClient } from "./cli-executor-client.js";
+import { startMockCliDaemon } from "./test-cli-daemon.js";
 import { testRoleRegistry } from "./test-role-registry.js";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -61,29 +62,26 @@ function idleAdapter(): AgentConversationAdapter {
 describe("backend restart adoption (task 6.1)", () => {
   it("continues an in-flight executor turn from the persisted cursor and settles once", async () => {
     const dir = tempDir();
-    const daemon = await startExecutorDaemon({
+    const daemon = await startMockCliDaemon({
       socketPath: path.join(dir, "executor.sock"),
-      stateDir: dir,
       token: "daemon-token",
       workspaceKey: "workspace",
-      defaultExecutor: "slow",
-      executors: [{
-        id: "slow",
-        kind: "any",
-        async run(_input, context) {
+      defaultHandler: "slow",
+      handlers: {
+        slow: async (_input, context) => {
           context.emit("message", { role: "assistant", content: "before restart", delivery: "replace", streamId: "s1" });
           await new Promise((resolve) => setTimeout(resolve, 250));
           context.emit("stage", { stage: "writing" });
           context.emit("message", { role: "assistant", content: "after restart", delivery: "replace", streamId: "s2" });
           return { status: "succeeded", result: { outcome: { status: "succeeded", assistantText: "after restart", receipt: { commandId: "c-1" } } } };
         }
-      }]
+      }
     });
     cleanups.push(() => daemon.close());
-    const client = createExecutorClient({ socketPath: daemon.socketPath, token: "daemon-token", workspaceKey: "workspace" });
+    const client = createCliExecutorClient({ socketPath: daemon.socketPath, token: "daemon-token", workspaceKey: "workspace" });
     const turnId = runtimeTurnId(OWNER, REQUEST);
     await client.runTurn({ turnId, requestId: REQUEST, kind: "agent", executor: "slow", prepared: prepared() });
-    // 旧宿主在第一条消息之后退出（消费了 cursor 2，尚未读到终态）。
+    // 旧宿主在第一条消息之后退出（消费了 cursor 1，尚未读到终态）。
     await new Promise((resolve) => setTimeout(resolve, 30));
     const firstPage = await client.turnEvents(turnId, 0);
     const consumed = firstPage.events.find((event) => event.type === "message");
@@ -137,6 +135,7 @@ describe("backend restart adoption (task 6.1)", () => {
     // cursor 1 是旧宿主已消费的消息；新宿主只补写 cursor 3，不重放历史。
     expect(assistant.map((message) => message.content)).toEqual(["after restart"]);
     expect((await client.listTurns()).turns).toHaveLength(1);
+    expect(daemon.requests.some((req) => req.method === "turn.adopt")).toBe(true);
     // 终态只结算一次：再次核对不新增消息或事件。
     const before = store.maxEventSequence("conv-1");
     await service.reconcileUnknown();

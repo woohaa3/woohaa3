@@ -2,8 +2,8 @@
  * Web host 运行环境。
  *
  * 与桌面宿主同一原则：**不继承**宿主 shell 里的 `WOOHAA3_*` / 数据库 / 端口配置，只接受本
- * 目录与显式 CLI 参数。npm registry runtime 与桌面共用同一 manager / app-local Node+npm；
- * 关闭安装只改变策略值，API 会把原因如实报给连接与设置页。
+ * 目录与显式 CLI 参数。Agent 运行时安装由 `woohaa3-cli pkg.*` 托管，非 Agent 桌面组件与策略由
+ * `@woohaa3/runtime-components` 统一暴露；关闭安装只改变策略值，API 会把原因如实报给连接与设置页。
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,12 +38,11 @@ export function buildWebHostEnvironment({ resourceRoot, dataDir, host, port, bas
     WOOHAA3_EXTENSION_DIRS: [path.join(resourceRoot, 'extensions'), data('extensions')].join(','),
     WOOHAA3_EXTENSION_WRITABLE_DIRS: data('extensions'),
     /**
-     * 独立执行器（`woohaa3-executor` daemon）的连接信息。
+     * 独立执行器（原生 `woohaa3-cli` daemon）的连接信息。
      *
-     * 三个变量缺任一，宿主就不装配 `agentRuntime`，于是声明了 `executors` 的扩展
+     * 三个变量缺任一，宿主就不装配 `agentRuntime`，Agent 扩展
      * （sdk-agent / local-agent / oauth-agent）拿不到执行器能力——Provider 语言模型
-     * 因此不会投影成助手连接，文本节点与导演台看不到它们。dev 与桌面启动器一直有这条，
-     * web host 形态长期缺失，这里补上。
+     * 因此不会投影成助手连接，文本节点与导演台看不到它们。
      *
      * 由启动器在 `ensure()` 之后传入；缺失时保持不注入（执行器不可用是合法状态）。
      */

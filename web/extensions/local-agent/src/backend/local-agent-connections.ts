@@ -617,8 +617,8 @@ export function createLocalAgentConversationAdapter(adapter: LocalAgentAdapterDe
 
   const run = async (input: AgentAdapterRunInput): Promise<AgentAdapterRunOutcome> => {
     let outcome;
-    const isCli = isCliExecutorBackend(options.env);
-    if (isCli) {
+    const useCliExecutor = Boolean(options.executor) && isCliExecutorBackend(options.env);
+    if (useCliExecutor) {
       outcome = await runCli(input);
     } else {
       try { outcome = await runInner(input); } finally { options.tools?.revoke(input.requestId, { subject: input.owner, authLevel: "authenticated" }); }

@@ -239,28 +239,9 @@ describe("Host bridge turn leases across host restarts (task 2.3)", () => {
 });
 
 describe("host-call reconstruction through a restarted bridge (task 2.4)", () => {
-  it("keeps serving an in-flight executor turn with the persisted bridge identity and turn authority", async () => {
-    const { startExecutorDaemon } = await import("../../../../../packages/execution-runtime/src/daemon.js");
-    const { createExecutorClient } = await import("../../../../../packages/execution-runtime/src/client.js");
-    // Windows 的 8.3 短 TEMP 路径含 `~`，会被模块 URL 转义后破坏动态 import。
-    const dir = fs.mkdtempSync(path.join(process.platform === "win32" ? process.env.LOCALAPPDATA ?? os.tmpdir() : os.tmpdir(), "woohaa3-bridge-adopt-"));
+  it("keeps serving an in-flight turn across bridge restart with persisted identity and turn authority", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "woohaa3-bridge-adopt-"));
     cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
-    const modulePath = path.join(dir, "executor.mjs");
-    fs.writeFileSync(modulePath, `export const createExecutor = () => ({ id: "custom", kind: "agent", async run(_input, ctx) {
-      const first = await ctx.host.call("connection.get");
-      await new Promise(resolve => setTimeout(resolve, 150));
-      const second = await ctx.host.call("connection.get");
-      return { status: "succeeded", result: { first, second } };
-    } });`);
-    const daemon = await startExecutorDaemon({
-      socketPath: testSocketPath(dir),
-      stateDir: dir,
-      token: "daemon-token",
-      workspaceKey: "ws"
-    });
-    cleanups.push(() => daemon.close());
-    const client = createExecutorClient({ socketPath: daemon.socketPath, token: "daemon-token", workspaceKey: "ws" });
-    await client.call("executor.register", { registrationId: "ext", modules: [{ id: "custom", module: modulePath, export: "createExecutor" }] });
 
     const turnAuthority = {
       turnId: "turn-adopt", requestId: "req-adopt", owner: "alice", canvasId: "canvas",
@@ -280,33 +261,37 @@ describe("host-call reconstruction through a restarted bridge (task 2.4)", () =>
       bridge.setTurnAuthority((turnId) => turnId === turnAuthority.turnId ? turnAuthority : null);
       return bridge;
     };
+
     const first = await makeBridge(testSocketPath(dir));
     const bridgeSocketPath = first.socketPath;
     const lease = first.registerCall(async () => "first-host", {
       turnId: turnAuthority.turnId, requestId: turnAuthority.requestId, owner: turnAuthority.owner, methods: turnAuthority.hostMethods, exp: 0
     });
-    await client.runTurn({
-      turnId: turnAuthority.turnId, requestId: turnAuthority.requestId, kind: "agent", executor: "ext/custom",
-      prepared: { preparedHash: "h" } as never,
-      host: { socketPath: first.socketPath, token: first.token, workspaceKey: "ws", leaseId: lease.leaseId }
+
+    // 模拟在途回合在宿主重启前发起第一次回调，重启窗口期间等待，重启后复用同一 token 与 leaseId 发起第二次回调。
+    const callBridge = () => call(bridgeSocketPath, {
+      token: first.token,
+      workspaceKey: "ws",
+      method: "extension.call",
+      params: { leaseId: lease.leaseId, method: "connection.get", params: {} }
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const firstResult = await callBridge();
+    expect(firstResult).toMatchObject({ ok: true, result: "first-host" });
+
     await first.close();
 
     const second = await makeBridge(bridgeSocketPath);
     cleanups.push(() => second.close());
+    expect(second.token).toBe(first.token);
     second.setAdoptionHandler(async (turnId) => {
       second.registerCall(async () => "second-host", {
         turnId, requestId: turnAuthority.requestId, owner: turnAuthority.owner, methods: turnAuthority.hostMethods, exp: 0
       });
       return true;
     });
-    const deadline = Date.now() + 5_000;
-    let view = await client.queryTurn(turnAuthority.turnId);
-    while ((view?.status === "queued" || view?.status === "running") && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      view = await client.queryTurn(turnAuthority.turnId);
-    }
-    expect(view, JSON.stringify(view)).toMatchObject({ status: "succeeded", result: { first: "first-host", second: "second-host" } });
+
+    const secondResult = await callBridge();
+    expect(secondResult).toMatchObject({ ok: true, result: "second-host" });
   });
 });

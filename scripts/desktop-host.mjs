@@ -5,7 +5,6 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline';
 import { createRequire } from 'node:module';
-import { createHash } from 'node:crypto';
 import { acquireDataLock, desktopEnvironment, prepareData, commitDataVersion, exportWorkspace, importWorkspace, restoreBackup } from './lib/desktop-host-data.mjs';
 import { agentRuntimeDirectory, hashKey } from './lib/agent-runtime-endpoints.mjs';
 import { createAgentSupervisorHost } from './lib/agent-runtime-supervisor-host.mjs';
@@ -67,29 +66,22 @@ async function main(){
  if(manifest.version)env.WOOHAA3_APP_VERSION=manifest.version;
  if(arg('dev-origin'))env.WOOHAA3_ALLOWED_ORIGINS=new URL(arg('dev-origin')).origin;
  if(manifest.developmentRoot&&inheritedIngress)env.WOOHAA3_TRUSTED_INGRESS_SECRET=inheritedIngress;
- if(process.env.WOOHAA3_EXECUTOR_BACKEND)env.WOOHAA3_EXECUTOR_BACKEND=process.env.WOOHAA3_EXECUTOR_BACKEND;
  if(process.env.WOOHAA3_CLI_BIN)env.WOOHAA3_CLI_BIN=process.env.WOOHAA3_CLI_BIN;
  Object.assign(process.env,env);
  // Ensure library code reading process.env cannot recover inherited development settings.
  for(const key of Object.keys(process.env))if((key.startsWith('WOOHAA3_')&&!Object.hasOwn(env,key))||['NODE_OPTIONS','NODE_PATH','MONGODB_URI','MONGODB_DB'].includes(key))delete process.env[key];
  // 独立执行器（Agent 来源 / SDK / OAuth / 本机通道）：桌面形态与 dev 启动器同源，
- // 先按 workspace 复用或拉起随包 daemon，再把连接信息交给 backend。
- const executorBackend=process.env.WOOHAA3_EXECUTOR_BACKEND==='cli'?'cli':'legacy';
- const executorScript=path.join(home,'executor-runtime','dist','cli.js');
+ // 先按 workspace 复用或拉起原生 woohaa3-cli daemon，再把连接信息交给 backend。
  try{
-  if(executorBackend==='legacy'&&!fs.existsSync(executorScript))throw new Error(`缺少随包执行器运行时：${executorScript}`);
-  const cliBin=executorBackend==='cli'?(process.env.WOOHAA3_CLI_BIN||resolveWoohaa3CliBinary({root:home,resourceRoot:home,env:process.env})):null;
-  if(executorBackend==='cli'&&!cliBin)throw new Error(`缺少原生 woohaa3-cli 可执行文件（WOOHAA3_CLI_BIN 未配置且随包未找到）`);
+  const cliBin=process.env.WOOHAA3_CLI_BIN||resolveWoohaa3CliBinary({root:home,resourceRoot:home,env:process.env});
+  if(!cliBin)throw new Error(`缺少原生 woohaa3-cli 可执行文件（WOOHAA3_CLI_BIN 未配置且随包未找到）`);
   agentSupervisor=createAgentSupervisorHost({
    root:home,
    runtimeDir:agentRuntimeDirectory({root:dataDir}),
    canvasWorkspaceRoot:path.join(dataDir,'agent-workspaces'),
    canvasWorkspaceProtectedPaths:[home,...['config','secrets','stores','media','extension-data','extensions'].map(name=>path.join(dataDir,name))],
    workspaceKey:hashKey(path.resolve(dataDir)),
-   backend:executorBackend,
-   cliBin:cliBin||undefined,
-   scriptPath:executorBackend==='legacy'?executorScript:undefined,
-   expectedRuntimeBuild:executorBackend==='legacy'?createHash('sha256').update(fs.readFileSync(executorScript)).digest('hex').slice(0,32):undefined,
+   cliBin,
    log:message=>console.error(`[agent-runtime] ${message}`)
   });
   const agentRuntime=await agentSupervisor.ensure();
@@ -98,15 +90,13 @@ async function main(){
   env.WOOHAA3_AGENT_RUNTIME_TOKEN=agentRuntime.token;
   env.WOOHAA3_AGENT_WORKSPACE_KEY=agentRuntime.workspaceKey;
   env.WOOHAA3_AGENT_RUNTIME_DIR=agentRuntime.runtimeDir;
-  if(executorBackend==='cli')env.WOOHAA3_EXECUTOR_BACKEND='cli';
-  if(cliBin)env.WOOHAA3_CLI_BIN=cliBin;
+  env.WOOHAA3_CLI_BIN=cliBin;
   Object.assign(process.env,{
    WOOHAA3_AGENT_RUNTIME_SOCKET:agentRuntime.socketPath,
    WOOHAA3_AGENT_RUNTIME_TOKEN:agentRuntime.token,
    WOOHAA3_AGENT_WORKSPACE_KEY:agentRuntime.workspaceKey,
    WOOHAA3_AGENT_RUNTIME_DIR:agentRuntime.runtimeDir,
-   ...(executorBackend==='cli'?{WOOHAA3_EXECUTOR_BACKEND:'cli'}:{}),
-   ...(cliBin?{WOOHAA3_CLI_BIN:cliBin}:{})
+   WOOHAA3_CLI_BIN:cliBin
   });
   console.error(`[agent-runtime] 执行器就绪 pid=${agentRuntime.pid} reused=${agentRuntime.reused}`);
  }catch(error){

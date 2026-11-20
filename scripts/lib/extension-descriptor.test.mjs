@@ -59,14 +59,9 @@ test("合法最小声明与完整声明", () => {
   assert.equal(full.value.backend.factory, "createSampleAccessExtension");
 });
 
-test("executor declarations require an activation owner and unique package-local modules", () => {
+test("executors 已移除：声明它按未知字段拒绝", () => {
   const executor = { id: "sample-agent", module: "./executor", export: "createExecutor" };
-  assert.equal(validateExtensionDescriptor(complete({ executors: [executor] })).ok, true);
-  assert.match(errorsOf(complete({ executors: [executor, executor] })), /unique/);
-  assert.match(errorsOf(complete({ executors: [{ ...executor, module: "./../escape" }] })), /package subpath/);
-  assert.match(errorsOf(complete({ executors: [executor], backend: undefined })), /activation owner/);
-  assert.match(errorsOf(complete({ executors: [executor], site: undefined })), /site activation/);
-  assert.match(errorsOf(complete({ executors: [executor], hostPlugin: { module: "./backend", factory: "createPlugin" } })), /without hostPlugin/);
+  assert.match(errorsOf(complete({ executors: [executor] })), /未知字段：executors/);
 });
 
 test("extensionId 与 schemaVersion 校验", () => {

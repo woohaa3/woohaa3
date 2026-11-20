@@ -136,7 +136,6 @@ describe("SDK Agent CLI executor backend", () => {
       };
 
       const adapter = createSdkAgentConversationAdapter(findSdkAgentAdapter("codex-agent-sdk")!, {
-        env: { WOOHAA3_EXECUTOR_BACKEND: "cli" },
         service,
         tools,
         authoring,
@@ -232,7 +231,6 @@ describe("SDK Agent CLI executor backend", () => {
       };
 
       const adapter = createSdkAgentConversationAdapter(findSdkAgentAdapter("gemini-agent-adk")!, {
-        env: { WOOHAA3_EXECUTOR_BACKEND: "cli" },
         service,
         executor,
         allowHttp: false

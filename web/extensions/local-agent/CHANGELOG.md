@@ -11,3 +11,7 @@
 ## 0.1.3
 
 - 2026-11-16 `0.1.3`（上一版 `0.1.2`）：宿主下发回合时透传已解析的本地/受管运行时路径并在独立执行器中优先使用，对齐能力中心与执行器探测逻辑
+
+## 0.2.0
+
+- 2026-11-20 `0.2.0`（上一版 `0.1.3`）：feat(phase3): dual-track WOOHAA3_EXECUTOR_BACKEND=legacy|cli integration across app-service, extensions, backend & scripts
