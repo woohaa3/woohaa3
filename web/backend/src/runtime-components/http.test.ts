@@ -1,22 +1,45 @@
+import fs from "node:fs";
 import { createServer, type Server } from "node:http";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createRuntimeComponentsHandler } from "./http.js";
+import { createRuntimeComponentsHandler, type RuntimeComponentsHandlerOptions } from "./http.js";
+import type { CliPkgClient } from "./cli-pkg-adapter.js";
 
 const servers: Server[] = [];
-afterEach(async () => { await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => server.close(() => resolve())))); });
-async function serve(manager?: object, allowedOrigins: readonly string[] = []) {
-  const handler = createRuntimeComponentsHandler({ getManager: () => manager as never, allowedOrigins });
+const cleanups: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    try { await cleanup(); } catch {}
+  }
+  await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
+});
+
+async function serve(
+  manager?: object,
+  allowedOrigins: readonly string[] = [],
+  extraOptions: Partial<RuntimeComponentsHandlerOptions> = {}
+) {
+  const handler = createRuntimeComponentsHandler({
+    getManager: () => manager as never,
+    allowedOrigins,
+    ...extraOptions
+  });
   const server = createServer((req, res) => void handler(req, res));
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return `http://127.0.0.1:${(server.address() as { port: number }).port}/api/runtime-components`;
 }
+
 describe("desktop runtime component routes", () => {
   it("reports unavailable without starting any component outside desktop", async () => {
     const url = await serve();
     expect(await (await fetch(url)).json()).toMatchObject({ available: false, components: [] });
     expect((await fetch(`${url}/codex/install`, { method: "POST" })).status).toBe(409);
   });
+
   it("rejects LAN requests even without Origin", async () => {
     const writeHead = vi.fn();
     const end = vi.fn();
@@ -24,6 +47,7 @@ describe("desktop runtime component routes", () => {
     await handler({ url: "/api/runtime-components/codex/install", method: "POST", socket: { remoteAddress: "192.168.1.2" }, headers: {} } as never, { writeHead, end } as never);
     expect(writeHead.mock.calls[0]?.[0]).toBe(403);
   });
+
   it("rejects cross-origin installation and bounds configuration requests", async () => {
     const configure = vi.fn();
     const url = await serve({ inspect: vi.fn(), configure });
@@ -31,6 +55,7 @@ describe("desktop runtime component routes", () => {
     expect((await fetch(`${url}/codex/configure`, { method: "POST", body: "x".repeat(9000) })).status).toBe(413);
     expect(configure).not.toHaveBeenCalled();
   });
+
   it("returns immediately for installs, deduplicates requests and explicitly cancels", async () => {
     let signal: AbortSignal | undefined;
     const install = vi.fn((_id, options) => new Promise<void>((resolve) => { signal = options.signal; signal?.addEventListener("abort", () => resolve()); }));
@@ -95,4 +120,328 @@ it("exposes the npm registry policy and accepts switching a component to it", as
   expect((await fetch(`${url}/dsh/configure`, { method: "POST", body: JSON.stringify({ source: "npm-registry" }) })).status).toBe(200);
   expect(configure).toHaveBeenCalledWith("dsh", { source: "npm-registry" });
   expect((await fetch(`${url}/dsh/configure`, { method: "POST", body: JSON.stringify({ source: "arbitrary" }) })).status).toBe(400);
+});
+
+describe("WOOHAA3_EXECUTOR_BACKEND === 'cli' mode with mock cliPkgClient", () => {
+  function createMockCliClient() {
+    return {
+      call: vi.fn(),
+      list: vi.fn(async () => ({
+        available: true,
+        components: [
+          { id: "codex", version: "0.163.0", source: "system", status: "ready", available: true, entry: "/usr/local/bin/codex" },
+          { id: "claude", version: "0.1.0", source: "npm-registry", status: "uninstalled", available: false },
+          { id: "dsh", version: "0.2.0", source: "npm-registry", status: "installing", stage: "downloading", percent: 45, progress: { received: 45, total: 100 } }
+        ]
+      })),
+      status: vi.fn(async ({ id }: { id: string }) => ({ id, status: "ready" })),
+      install: vi.fn(async ({ id }: { id: string; async?: boolean }) => ({ id, status: "installing", ok: true })),
+      cancel: vi.fn(async ({ id }: { id: string }) => ({ id, cancelled: true, ok: true })),
+      remove: vi.fn(async ({ id }: { id: string }) => ({ id, removed: true, ok: true })),
+      probeLocal: vi.fn(async ({ id }: { id?: string }) => ({
+        id: id ?? "codex",
+        available: true,
+        source: "system",
+        executable_path: "/opt/codex",
+        path: "/opt/codex",
+        version: "0.163.0"
+      }))
+    } as unknown as CliPkgClient;
+  }
+
+  it("merges Agent CLI components from pkg.list with non-Agent components from manager.list()", async () => {
+    const mockClient = createMockCliClient();
+    const manager = {
+      configPath: "/tmp/runtime-config.json",
+      policy: () => ({ installEnabled: true, sources: ["npm-registry", "managed", "local"], registry: null }),
+      list: vi.fn(async () => [
+        { id: "model-renderer", version: "1.0.0", source: "managed", status: "ready" },
+        // Manager's own copy of codex must be superseded by pkg.list
+        { id: "codex", version: "old-version", source: "managed", status: "missing" }
+      ]),
+      inspect: vi.fn()
+    };
+
+    const url = await serve(manager, [], { backend: "cli", cliPkgClient: mockClient });
+    const response = await fetch(url);
+    expect(response.status).toBe(200);
+
+    const snapshot = await response.json();
+    expect(snapshot.available).toBe(true);
+    expect(snapshot.components).toHaveLength(4);
+
+    const codex = snapshot.components.find((c: { id: string }) => c.id === "codex");
+    expect(codex).toMatchObject({ id: "codex", version: "0.163.0", source: "local", status: "ready", entry: "/usr/local/bin/codex" });
+
+    const claude = snapshot.components.find((c: { id: string }) => c.id === "claude");
+    // "uninstalled" from pkg_rpc is mapped to "missing" for frontend compatibility
+    expect(claude).toMatchObject({ id: "claude", status: "missing" });
+
+    const dsh = snapshot.components.find((c: { id: string }) => c.id === "dsh");
+    expect(dsh).toMatchObject({ id: "dsh", status: "downloading", stage: "downloading", percent: 45 });
+
+    const modelRenderer = snapshot.components.find((c: { id: string }) => c.id === "model-renderer");
+    expect(modelRenderer).toMatchObject({ id: "model-renderer", version: "1.0.0", source: "managed", status: "ready" });
+  });
+
+  it("proxies codex / claude / dsh install, cancel, remove, discover to cliPkgClient", async () => {
+    const mockClient = createMockCliClient();
+    const managerInstall = vi.fn();
+    const managerRemove = vi.fn();
+    const managerConfigure = vi.fn();
+    const manager = {
+      inspect: vi.fn(),
+      install: managerInstall,
+      remove: managerRemove,
+      configure: managerConfigure,
+      policy: () => ({ installEnabled: true, sources: ["npm-registry", "managed", "local"], registry: null })
+    };
+
+    const url = await serve(manager, [], { backend: "cli", cliPkgClient: mockClient });
+
+    // 1. install
+    const installRes = await fetch(`${url}/codex/install`, { method: "POST" });
+    expect(installRes.status).toBe(202);
+    expect(await installRes.json()).toEqual({ ok: true });
+    expect(mockClient.install).toHaveBeenCalledWith({ id: "codex", async: true });
+    expect(managerInstall).not.toHaveBeenCalled();
+
+    // 2. cancel
+    const cancelRes = await fetch(`${url}/claude/cancel`, { method: "POST" });
+    expect(cancelRes.status).toBe(200);
+    expect(await cancelRes.json()).toEqual({ ok: true });
+    expect(mockClient.cancel).toHaveBeenCalledWith({ id: "claude" });
+
+    // 3. remove
+    const removeRes = await fetch(`${url}/dsh/remove`, { method: "POST" });
+    expect(removeRes.status).toBe(200);
+    expect(await removeRes.json()).toEqual({ ok: true });
+    expect(mockClient.remove).toHaveBeenCalledWith({ id: "dsh" });
+    expect(managerRemove).not.toHaveBeenCalled();
+
+    // 4. discover
+    const discoverRes = await fetch(`${url}/codex/discover`, { method: "POST" });
+    expect(discoverRes.status).toBe(200);
+    expect(await discoverRes.json()).toEqual({
+      candidates: [{ entry: "/opt/codex", version: "0.163.0", source: "local", kind: "executable" }]
+    });
+    expect(mockClient.probeLocal).toHaveBeenCalledWith({ id: "codex" });
+
+    // 5. configure
+    const configRes = await fetch(`${url}/dsh/configure`, {
+      method: "POST",
+      body: JSON.stringify({ source: "local", path: "/bin/dsh" })
+    });
+    expect(configRes.status).toBe(200);
+    expect(await configRes.json()).toEqual({ ok: true });
+    expect(managerConfigure).toHaveBeenCalledWith("dsh", { source: "local", path: "/bin/dsh" });
+  });
+
+  it("keeps model-renderer strictly bounded to manager (never routed to woohaa3-cli)", async () => {
+    const mockClient = createMockCliClient();
+    const managerInstall = vi.fn(async () => {});
+    const managerRemove = vi.fn(async () => {});
+    const managerDiscoverLocal = vi.fn(async () => [{ entry: "/dist/model-renderer", version: "1.0.0", source: "managed", kind: "executable" }]);
+    const managerInspect = vi.fn(async () => {});
+
+    const manager = {
+      inspect: managerInspect,
+      install: managerInstall,
+      remove: managerRemove,
+      discoverLocal: managerDiscoverLocal,
+      policy: () => ({ installEnabled: true, sources: ["managed", "local"], registry: null })
+    };
+
+    const url = await serve(manager, [], { backend: "cli", cliPkgClient: mockClient });
+
+    // 1. install model-renderer
+    const installRes = await fetch(`${url}/model-renderer/install`, { method: "POST" });
+    expect(installRes.status).toBe(202);
+    expect(managerInspect).toHaveBeenCalledWith("model-renderer");
+    expect(managerInstall).toHaveBeenCalledTimes(1);
+    expect(mockClient.install).not.toHaveBeenCalled();
+
+    // 2. remove model-renderer
+    const removeRes = await fetch(`${url}/model-renderer/remove`, { method: "POST" });
+    expect(removeRes.status).toBe(200);
+    expect(managerRemove).toHaveBeenCalledWith("model-renderer");
+    expect(mockClient.remove).not.toHaveBeenCalled();
+
+    // 3. discover model-renderer
+    const discoverRes = await fetch(`${url}/model-renderer/discover`, { method: "POST" });
+    expect(discoverRes.status).toBe(200);
+    expect(await discoverRes.json()).toEqual({
+      candidates: [{ entry: "/dist/model-renderer", version: "1.0.0", source: "managed", kind: "executable" }]
+    });
+    expect(managerDiscoverLocal).toHaveBeenCalledWith("model-renderer");
+    expect(mockClient.probeLocal).not.toHaveBeenCalled();
+  });
+
+  it("rejects install with 409 and does NOT call pkg.install when administrator disables installation", async () => {
+    const mockClient = createMockCliClient();
+    const manager = {
+      inspect: vi.fn(),
+      list: vi.fn(async () => []),
+      policy: () => ({ installEnabled: false, sources: ["managed", "local"], registry: null })
+    };
+
+    const url = await serve(manager, [], { backend: "cli", cliPkgClient: mockClient });
+
+    // GET reports available: false and installEnabled: false with message
+    const getRes = await fetch(url);
+    expect(getRes.status).toBe(200);
+    const snapshot = await getRes.json();
+    expect(snapshot.available).toBe(false);
+    expect(snapshot.installEnabled).toBe(false);
+    expect(snapshot.message).toBe("管理员未启用运行时安装");
+
+    // POST /codex/install returns 409 and never calls pkg.install
+    const installRes = await fetch(`${url}/codex/install`, { method: "POST" });
+    expect(installRes.status).toBe(409);
+    expect(await installRes.json()).toMatchObject({ message: "管理员未启用运行时安装" });
+    expect(mockClient.install).not.toHaveBeenCalled();
+  });
+});
+
+describe("end-to-end integration with real local UDS JSON-RPC server in cli mode", () => {
+  it("interacts with a real JSON-RPC 2.0 Unix Domain Socket daemon using identity.json v2", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "woohaa-uds-test-"));
+    const runtimeDir = path.join(tmpDir, "runtime");
+    fs.mkdirSync(runtimeDir, { recursive: true });
+
+    const socketPath = path.join(tmpDir, "daemon.sock");
+    const testToken = "test-token-32-bytes-secure-hex123";
+    const testWorkspace = "test-workspace-key";
+
+    // Write identity.json (schemaVersion: 2)
+    const identityContent = {
+      schemaVersion: 2,
+      workspaceKey: testWorkspace,
+      pid: process.pid,
+      socketPath,
+      token: testToken,
+      startedAt: Date.now(),
+      runtimeVersion: "0.1.0",
+      runtimeBuild: "sha256:dummy"
+    };
+    fs.writeFileSync(path.join(runtimeDir, "identity.json"), JSON.stringify(identityContent));
+
+    const rpcCalls: Array<{ method: string; params?: unknown }> = [];
+
+    // Start mock JSON-RPC daemon on UDS
+    const udsServer = net.createServer((socket) => {
+      let buffer = "";
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk) => {
+        buffer += chunk;
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const req = JSON.parse(line);
+          expect(req.jsonrpc).toBe("2.0");
+          expect(req.token).toBe(testToken);
+          expect(req.workspaceKey).toBe(testWorkspace);
+          rpcCalls.push({ method: req.method, params: req.params });
+
+          let result: unknown = { ok: true };
+          if (req.method === "pkg.list") {
+            result = {
+              available: true,
+              components: [
+                { id: "codex", version: "0.163.0", source: "system", status: "ready", available: true, entry: "/uds/bin/codex" }
+              ]
+            };
+          } else if (req.method === "pkg.install") {
+            result = { id: req.params.id, status: "installing", ok: true };
+          } else if (req.method === "pkg.cancel") {
+            result = { id: req.params.id, cancelled: true };
+          } else if (req.method === "pkg.remove") {
+            result = { id: req.params.id, removed: true };
+          } else if (req.method === "pkg.probeLocal") {
+            result = { id: req.params.id, available: true, executable_path: "/uds/bin/codex", version: "0.163.0", source: "system" };
+          }
+
+          socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: req.id, result })}\n`);
+        }
+      });
+    });
+
+    await new Promise<void>((resolve) => udsServer.listen(socketPath, resolve));
+    cleanups.push(() => {
+      udsServer.close();
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+    });
+
+    const manager = {
+      inspect: vi.fn(),
+      list: vi.fn(async () => [{ id: "model-renderer", version: "2.0.0", source: "managed", status: "ready" }]),
+      policy: () => ({ installEnabled: true, sources: ["managed", "local"], registry: null })
+    };
+
+    const url = await serve(manager, [], {
+      backend: "cli",
+      stateDir: tmpDir
+    });
+
+    // 1. GET /api/runtime-components merges UDS codex + manager model-renderer
+    const getRes = await fetch(url);
+    expect(getRes.status).toBe(200);
+    const snapshot = await getRes.json();
+    expect(snapshot.available).toBe(true);
+    expect(snapshot.components).toContainEqual(expect.objectContaining({ id: "codex", entry: "/uds/bin/codex" }));
+    expect(snapshot.components).toContainEqual(expect.objectContaining({ id: "model-renderer", version: "2.0.0" }));
+
+    // 2. POST /api/runtime-components/codex/install sends pkg.install over UDS
+    const installRes = await fetch(`${url}/codex/install`, { method: "POST" });
+    expect(installRes.status).toBe(202);
+    expect(rpcCalls).toContainEqual({ method: "pkg.install", params: { id: "codex", async: true } });
+
+    // 3. POST /api/runtime-components/codex/cancel sends pkg.cancel over UDS
+    const cancelRes = await fetch(`${url}/codex/cancel`, { method: "POST" });
+    expect(cancelRes.status).toBe(200);
+    expect(rpcCalls).toContainEqual({ method: "pkg.cancel", params: { id: "codex" } });
+
+    // 4. POST /api/runtime-components/codex/remove sends pkg.remove over UDS
+    const removeRes = await fetch(`${url}/codex/remove`, { method: "POST" });
+    expect(removeRes.status).toBe(200);
+    expect(rpcCalls).toContainEqual({ method: "pkg.remove", params: { id: "codex" } });
+
+    // 5. POST /api/runtime-components/codex/discover sends pkg.probeLocal over UDS
+    const discoverRes = await fetch(`${url}/codex/discover`, { method: "POST" });
+    expect(discoverRes.status).toBe(200);
+    expect(await discoverRes.json()).toEqual({
+      candidates: [{ entry: "/uds/bin/codex", version: "0.163.0", source: "local", kind: "executable" }]
+    });
+    expect(rpcCalls).toContainEqual({ method: "pkg.probeLocal", params: { id: "codex" } });
+  });
+
+  it("activates cli mode when process.env.WOOHAA3_EXECUTOR_BACKEND === 'cli'", async () => {
+    const previousEnv = process.env.WOOHAA3_EXECUTOR_BACKEND;
+    process.env.WOOHAA3_EXECUTOR_BACKEND = "cli";
+    cleanups.push(() => {
+      if (previousEnv === undefined) delete process.env.WOOHAA3_EXECUTOR_BACKEND;
+      else process.env.WOOHAA3_EXECUTOR_BACKEND = previousEnv;
+    });
+
+    const mockClient = {
+      list: vi.fn(async () => ({ available: true, components: [{ id: "codex", status: "ready" }] })),
+      install: vi.fn(async () => ({ id: "codex", ok: true })),
+      cancel: vi.fn(),
+      remove: vi.fn(),
+      probeLocal: vi.fn()
+    } as unknown as CliPkgClient;
+
+    const manager = {
+      inspect: vi.fn(),
+      list: vi.fn(async () => []),
+      policy: () => ({ installEnabled: true, sources: ["managed", "local"], registry: null })
+    };
+
+    // Note: backend is not explicitly passed, but cliPkgClient is provided
+    const url = await serve(manager, [], { cliPkgClient: mockClient });
+    const response = await fetch(`${url}/codex/install`, { method: "POST" });
+    expect(response.status).toBe(202);
+    expect(mockClient.install).toHaveBeenCalledWith({ id: "codex", async: true });
+  });
 });

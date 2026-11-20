@@ -32,6 +32,7 @@ import {
 import {
   LOCAL_AGENT_ADAPTERS,
   LOCAL_AGENT_PLUGIN_ID,
+  isCliExecutorBackend,
   readLocalAgentDeployment,
   type LocalAgentDeployment,
 } from "../shared.js";
@@ -66,6 +67,8 @@ export type LocalAgentExtensionOptions = {
   codexProtocolVersion?: string;
   /** 是否已核验 CodeBuddy 写工具轮换（默认 true，允许写入）。 */
   codebuddyWriteRotationVerified?: boolean;
+  /** 测试或宿主注入执行器 facade。 */
+  executor?: import("@woohaa3/contracts").ApplicationExtensionExecutorFacade;
 };
 
 /** 各 adapter 的专用进程启动参数（不含任意 shell 串）。 */
@@ -183,7 +186,12 @@ export function createLocalAgentExtension(
           }),
         };
 
+      const isCli = isCliExecutorBackend(env);
+
       const runtimeOptions: LocalAgentRuntimeOptions = {
+        env,
+        executor: options.executor ?? host.services.executor,
+        ...(host.services.authoring?.authoring ? { authoring: host.services.authoring.authoring } : {}),
         service,
         // 停用后拒绝新回合（dispose 期间置 false）；是否可用由站点插件开关决定。
         admission: () => admitted,
@@ -223,12 +231,12 @@ export function createLocalAgentExtension(
           version: AGENT_CONVERSATION_ADAPTER_CAPABILITY_VERSION,
           value: {
             ...instance,
-            runtimeExecutor: "local-agent",
+            ...(isCli ? {} : { runtimeExecutor: "local-agent" }),
             acquireExecutable: () => executables.acquire(adapter.adapterId),
             resolveExecutable: () => executables.executableFor(adapter.adapterId),
-            run: async () => ({ status: "failed", error: { code: "runtime-required", message: "本机 Agent 必须经独立执行器调用" } }),
-            cancel: undefined,
-            query: undefined
+            run: isCli ? instance.run : async () => ({ status: "failed", error: { code: "runtime-required", message: "本机 Agent 必须经独立执行器调用" } }),
+            cancel: isCli ? instance.cancel : undefined,
+            query: isCli ? instance.query : undefined
           },
         });
       }

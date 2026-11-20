@@ -102,6 +102,7 @@ export function createSdkAgentExtension(options: SdkAgentExtensionOptions = {}):
       const runtime = agentSdkDirs ? createFixedEngineRuntime(agentSdkDirs) : undefined;
       const inFlight = new Set<Promise<unknown>>();
       const runtimeOptions = {
+        env: options.env ?? (process.env as Record<string, string | undefined>),
         executor: host.services.executor,
         ...(runtime ? { runtime } : {}),
         ...(host.services.authoring?.authoring ? { authoring: host.services.authoring.authoring } : {}),

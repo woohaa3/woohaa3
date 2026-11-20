@@ -151,6 +151,7 @@ describe("ChatGPT 会话 adapter · 能力与授权", () => {
       discussion: true,
       targets: ["model3d", "camera"],
       tools: true,
+      workspace: true,
       models: "remote"
     });
   });

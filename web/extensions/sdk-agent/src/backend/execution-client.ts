@@ -1,7 +1,7 @@
 import type { AgentAdapterRunInput, AgentAdapterRunOutcome, AgentConversationAdapter } from "@woohaa3/contracts";
-import { nativeContextFor } from "@woohaa3/agent-connections";
+import { nativeContextFor, preparedPromptText } from "@woohaa3/agent-connections";
 import type { SdkAgentAdapterDescriptor } from "../shared.js";
-import { sdkEngineForAdapter } from "../shared.js";
+import { isCliExecutorBackend, sdkEngineForAdapter } from "../shared.js";
 import { sdkSourceFor, sdkSourceProtocol } from "./service-source.js";
 import { createSdkAgentConversationAdapter as createMetadataAdapter, type SdkAgentRuntimeOptions } from "./sdk-agent-connections.js";
 
@@ -17,6 +17,49 @@ const SDK_HOST_METHODS = [
   "tools.issue",
   "tools.revoke"
 ] as const;
+
+/** CLI 模式下 Host Bridge 回调白名单契约。 */
+export const CLI_SDK_HOST_METHODS = [
+  "connection.credential",
+  "connection.native.get",
+  "connection.native.set",
+  "connection.probe",
+  "connection.status",
+  "tools.issue",
+  "tools.revoke",
+  "authoring.read"
+] as const;
+
+export type SdkCliEngineSpec =
+  | { engine: "codex" | "claude" | "dsh" }
+  | { engine: "remote-http"; protocol: "gemini" | "openai-chat" | "openai-responses"; deadlineMs: 0 };
+
+export function resolveSdkEngineSpec(adapterId: string, record?: { engine?: string; protocol?: string }): SdkCliEngineSpec {
+  if (record?.engine === "codex" || adapterId === "codex-agent-sdk") {
+    return { engine: "codex" };
+  }
+  if (record?.engine === "claude" || adapterId === "claude-agent-sdk" || adapterId === "anthropic-messages") {
+    return { engine: "claude" };
+  }
+  if (record?.engine === "dsh" || adapterId === "dsh" || adapterId === "dsh-agent-sdk") {
+    return { engine: "dsh" };
+  }
+  if (adapterId === "gemini-agent-adk" || record?.protocol === "gemini") {
+    return { engine: "remote-http", protocol: "gemini", deadlineMs: 0 };
+  }
+  if (adapterId === "openai-responses" || record?.protocol === "openai-responses") {
+    return { engine: "remote-http", protocol: "openai-responses", deadlineMs: 0 };
+  }
+  if (adapterId === "compat-chat" || record?.protocol === "openai-chat") {
+    return { engine: "remote-http", protocol: "openai-chat", deadlineMs: 0 };
+  }
+  const engine = sdkEngineForAdapter(adapterId)?.engine;
+  if (engine === "codex-agent-sdk") return { engine: "codex" };
+  if (engine === "claude-agent-sdk") return { engine: "claude" };
+  if (engine === "dsh-agent-sdk") return { engine: "dsh" };
+  if (engine === "gemini-agent-adk") return { engine: "remote-http", protocol: "gemini", deadlineMs: 0 };
+  return { engine: "remote-http", protocol: "openai-chat", deadlineMs: 0 };
+}
 
 /** Host-side metadata and authority. Inference always runs in the separately loaded executor. */
 export function createSdkAgentConversationAdapter(adapter: SdkAgentAdapterDescriptor, options: SdkAgentRuntimeOptions): AgentConversationAdapter {
@@ -85,12 +128,34 @@ export function createSdkAgentConversationAdapter(adapter: SdkAgentAdapterDescri
       };
       const { emit: _emit, signal: _signal, ...serializable } = input;
       const images = (values: AgentAdapterRunInput["images"]) => values?.map(image => ({ ...image, bytes: Buffer.from(image.bytes).toString("base64") }));
+      const isCli = isCliExecutorBackend(options.env);
+      const hostMethods = isCli ? CLI_SDK_HOST_METHODS : SDK_HOST_METHODS;
+
+      let payload: unknown;
+      if (isCli) {
+        const spec = resolveSdkEngineSpec(adapter.adapterId, record as { engine?: string; protocol?: string });
+        const roleText = preparedPromptText(input.prepared);
+        payload = {
+          ...spec,
+          connectionId: connection.connectionId,
+          credentialEpoch: connection.credentialEpoch,
+          model,
+          prompt: roleText,
+          cwd: options.workspace?.cwd,
+          ...(input.candidate ? { candidate: input.candidate } : {})
+        };
+      } else {
+        payload = {
+          input: { ...serializable, images: images(input.images), ...(input.candidate ? { candidate: { ...input.candidate, images: images(input.candidate.images) } } : {}) },
+          deployment: { allowedHosts: options.allowedHosts, allowHttp: options.allowHttp, agentSdkDirs: options.agentSdkDirs, mcpServerUrl: options.mcpServerUrl, hasTools: !!options.tools, hasAuthoring: !!options.authoring }
+        };
+      }
+
       try {
         const result = await options.executor.run({ executor: "sdk-agent", owner: input.owner, requestId: input.requestId, prepared: input.prepared, signal: input.signal,
           ...(input.resumeCursor !== undefined ? { since: input.resumeCursor, resume: true } : {}),
-          hostMethods: SDK_HOST_METHODS,
-          payload: { input: { ...serializable, images: images(input.images), ...(input.candidate ? { candidate: { ...input.candidate, images: images(input.candidate.images) } } : {}) },
-            deployment: { allowedHosts: options.allowedHosts, allowHttp: options.allowHttp, agentSdkDirs: options.agentSdkDirs, mcpServerUrl: options.mcpServerUrl, hasTools: !!options.tools, hasAuthoring: !!options.authoring } },
+          hostMethods,
+          payload,
           hostCall,
           onEvent: (event, cursor) => {
             if (event.type !== "agent-event") return;

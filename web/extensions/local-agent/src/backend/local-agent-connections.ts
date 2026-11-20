@@ -28,12 +28,30 @@ import {
   type ApplicationToolDelegationFacade
 } from "@woohaa3/contracts";
 import { ASSISTANT_CANDIDATE_CAPABILITIES, createTurnObserver, modelCatalogForRecord, preflightInput, preparedPromptText, type ConnectionDescriptor, type ConnectionService } from "@woohaa3/agent-connections";
-import { LOCAL_AGENT_ADAPTERS, LOCAL_AGENT_PLUGIN_ID, localAgentConnectionName, type LocalAgentAdapterDescriptor } from "../shared.js";
+import { LOCAL_AGENT_ADAPTERS, LOCAL_AGENT_PLUGIN_ID, isCliExecutorBackend, localAgentConnectionName, type LocalAgentAdapterDescriptor } from "../shared.js";
 import { generatedImageImportFailure } from "./generated-image-import.js";
 import type { ProcessManager } from "./process-manager.js";
 import type { LocalAgentTransport } from "./transports/transport.js";
 
+/** 本机来源 Host Bridge 支持的回调方法列表。 */
+export const LOCAL_AGENT_HOST_METHODS = [
+  "connection.native.get",
+  "connection.native.set",
+  "connection.status",
+  "tools.issue",
+  "tools.revoke",
+  "authoring.read",
+  "canvas.read",
+  "media.read"
+] as const;
+
 export type LocalAgentRuntimeOptions = {
+  /** 部署环境变量（用于检测 cli/legacy 灰度后端）。 */
+  env?: Record<string, string | undefined>;
+  /** 宿主提供的执行器 facade（在 cli 模式下提交标准化 turn.run）。 */
+  executor?: import("@woohaa3/contracts").ApplicationExtensionExecutorFacade;
+  /** 画布与节点只读查询端口。 */
+  authoring?: Pick<import("@woohaa3/contracts").ApplicationCanvasAuthoringFacade, "readNode">;
   /** Runtime-resolved canvas cwd, independent of private harness configuration. */
   workspace?: { cwd: string };
   service: ConnectionService;
@@ -447,9 +465,164 @@ export function createLocalAgentConversationAdapter(adapter: LocalAgentAdapterDe
     }
   };
 
+  const unwrapOutcome = (result: import("@woohaa3/contracts").ExtensionExecutorOutcome): AgentAdapterRunOutcome => {
+    const outcome = (result.result as { outcome?: AgentAdapterRunOutcome } | undefined)?.outcome;
+    if (result.status !== "succeeded") return { ...outcome, status: result.status, error: result.error };
+    return outcome ?? {
+      status: "succeeded",
+      assistantText: (result.result as { assistantText?: string; finalResponse?: string } | undefined)?.assistantText
+        ?? (result.result as { assistantText?: string; finalResponse?: string } | undefined)?.finalResponse
+        ?? "",
+      ...((result.result as { runId?: string } | undefined)?.runId ? { runId: (result.result as { runId?: string }).runId } : {})
+    };
+  };
+
+  const runCli = async (input: AgentAdapterRunInput): Promise<AgentAdapterRunOutcome> => {
+    if (options.admission && !options.admission()) {
+      return { status: "failed", error: { code: "extension-disabled", message: "本机来源已停用或正在排空，拒绝新回合" } };
+    }
+    const connectionId = input.connection?.connectionId;
+    if (!connectionId) return { status: "failed", error: { code: "connection-unavailable", message: "本回合未冻结来源连接" } };
+    const record = await options.service.get(input.owner, connectionId);
+    if (!record || record.adapterId !== adapter.adapterId || input.connection?.adapterId !== adapter.adapterId || record.configRevision !== input.connection.configRevision || record.credentialEpoch !== input.connection.credentialEpoch) {
+      return { status: "failed", error: { code: "connection-unavailable", message: "连接不存在、无权访问或版本已变更" } };
+    }
+    if (input.candidate && (input.intent.action !== "discuss" || input.candidate.images.length > 12)) {
+      return { status: "failed", error: { code: "capability-unsupported", message: "素材生成必须使用独立的无工具回合，最多 12 张图片" } };
+    }
+    const prepared = input.prepared;
+    if (!prepared) {
+      return { status: "failed", error: { code: "role-not-found", message: "本回合没有宿主准备的角色请求，拒绝从用户文字推断角色" } };
+    }
+    if (!options.executor) {
+      return { status: "failed", error: { code: "runtime-unavailable", message: "宿主未配置独立执行器" } };
+    }
+    const toolNames = prepared.tools;
+    const preflight = preflightInput({
+      capabilities: capabilitiesFor(),
+      wantTools: toolNames.length > 0,
+      imageCount: input.intent.references?.filter((reference) => reference.kind === "asset").length ?? 0,
+      wantStructuredResult: false
+    });
+    if (!preflight.ok) return { status: "failed", error: { code: preflight.code, message: preflight.message } };
+    if (toolNames.length > 0 && !options.tools) {
+      return { status: "failed", error: { code: "capability-unsupported", message: "宿主未配置工具委托，不能执行目标动作" } };
+    }
+    if (input.intent.reasoningEffort && !adapter.supportsReasoningEffort) {
+      return { status: "failed", error: { code: "capability-unsupported", message: "此本机工具未开放思考强度配置，请使用默认设置" } };
+    }
+
+    const context = nativeContextFor(input, `${adapter.adapterId}:1:${[...toolNames].sort().join(",")}`);
+    const binding = input.candidate ? null : await options.service.resolveNativeBinding({ owner: input.owner, connectionId, context });
+    const nativeId = binding?.nativeId;
+    const threadId = adapter.adapterId === "codex-appserver" ? (nativeId ?? undefined) : undefined;
+    const sessionId = adapter.adapterId !== "codex-appserver" ? (nativeId ?? undefined) : undefined;
+
+    const roleText = preparedPromptText(prepared);
+    const prompt = buildDiscussionPrompt(binding ? [] : input.history, roleText);
+    const engine: "codex-appserver" | "opencode-server" | "codebuddy-server" = adapter.adapterId;
+    const model = input.intent.model ?? (record.models?.[0] ?? "");
+    const reasoningEffort = input.intent.reasoningEffort;
+    const cwd = options.workspace?.cwd;
+
+    const hostCall = async (method: string, raw: unknown): Promise<unknown> => {
+      const args = Array.isArray(raw) ? raw : [raw];
+      switch (method) {
+        case "tools.issue": {
+          const grant = await issueToolGrant(options.tools, input, toolNames);
+          return grant.token ? { token: grant.token } : { token: null, message: "message" in grant ? grant.message : "未取得工具授权" };
+        }
+        case "tools.revoke": {
+          options.tools?.revoke(input.requestId, { subject: input.owner, authLevel: "authenticated" });
+          return null;
+        }
+        case "authoring.read": {
+          if (!options.authoring || !input.intent.nodeId) throw new Error("Authoring unavailable");
+          return options.authoring.readNode({ delegation: { subject: input.owner, authLevel: "authenticated" }, canvasId: input.canvasId, nodeId: input.intent.nodeId });
+        }
+        case "canvas.read": {
+          if (!options.resolveMentionedImages || !input.intent.nodeId) return null;
+          return options.resolveMentionedImages({ owner: input.owner, canvasId: input.canvasId, rootGroupId: input.intent.nodeId, prompt: input.intent.prompt });
+        }
+        case "media.read": {
+          return null;
+        }
+        case "connection.native.get":
+          return options.service.resolveNativeBinding({ owner: input.owner, connectionId, context });
+        case "connection.native.set":
+          return options.service.setNativeBinding({
+            owner: input.owner,
+            connectionId,
+            context,
+            native: { ...(args[0] as object), credentialEpoch: input.connection?.credentialEpoch ?? record.credentialEpoch, conversationId: input.conversationId }
+          } as never);
+        case "connection.status":
+          return options.service.setStatus({ owner: input.owner, connectionId, patch: args[0] as never });
+        default:
+          throw new Error(`Unknown local-agent host method: ${method}`);
+      }
+    };
+
+    const payload = {
+      engine,
+      ...(threadId ? { threadId } : {}),
+      ...(sessionId ? { sessionId } : {}),
+      ...(model ? { model } : {}),
+      ...(reasoningEffort ? { reasoningEffort } : {}),
+      prompt,
+      ...(cwd ? { cwd } : {}),
+      connectionId,
+      credentialEpoch: input.connection?.credentialEpoch ?? record.credentialEpoch,
+      ...(input.candidate ? { candidate: input.candidate } : {})
+    };
+
+    try {
+      const result = await options.executor.run({
+        executor: "local-agent",
+        owner: input.owner,
+        requestId: input.requestId,
+        prepared,
+        signal: input.signal,
+        hostMethods: LOCAL_AGENT_HOST_METHODS,
+        payload,
+        hostCall,
+        onEvent: (event, cursor) => {
+          if (event.type === "agent-event") {
+            const mapped = event.payload as Parameters<typeof input.emit>[0];
+            if (cursor !== undefined && input.emitExecutor) input.emitExecutor(cursor, mapped);
+            else input.emit(mapped);
+          }
+        }
+      });
+      const outcome = unwrapOutcome(result);
+      const newNativeId = (result.result as { threadId?: string; sessionId?: string; nativeId?: string } | undefined)?.threadId
+        ?? (result.result as { threadId?: string; sessionId?: string; nativeId?: string } | undefined)?.sessionId
+        ?? (result.result as { threadId?: string; sessionId?: string; nativeId?: string } | undefined)?.nativeId
+        ?? outcome.runId;
+      if (newNativeId && !input.candidate) {
+        await options.service.setNativeBinding({
+          owner: input.owner,
+          connectionId,
+          context,
+          native: { nativeId: newNativeId, credentialEpoch: input.connection?.credentialEpoch ?? record.credentialEpoch, conversationId: input.conversationId }
+        } as never).catch(() => undefined);
+      }
+      return outcome;
+    } catch (error) {
+      return { status: "failed", error: { code: "runtime-error", message: error instanceof Error ? error.message : String(error) } };
+    } finally {
+      options.tools?.revoke(input.requestId, { subject: input.owner, authLevel: "authenticated" });
+    }
+  };
+
   const run = async (input: AgentAdapterRunInput): Promise<AgentAdapterRunOutcome> => {
     let outcome;
-    try { outcome = await runInner(input); } finally { options.tools?.revoke(input.requestId, { subject: input.owner, authLevel: "authenticated" }); }
+    const isCli = isCliExecutorBackend(options.env);
+    if (isCli) {
+      outcome = await runCli(input);
+    } else {
+      try { outcome = await runInner(input); } finally { options.tools?.revoke(input.requestId, { subject: input.owner, authLevel: "authenticated" }); }
+    }
     const reasoning = input.intent.reasoningEffort
       ? { requested: input.intent.reasoningEffort, applied: outcome.status === "succeeded" || outcome.status === "partial" }
       : { applied: "provider-default" as const };
@@ -461,7 +634,22 @@ export function createLocalAgentConversationAdapter(adapter: LocalAgentAdapterDe
     capabilities: () => ({ ...ADAPTER_CAPS, nativeCapabilities: adapter.adapterId === "codex-appserver" ? ["generate-image"] : [], textDelivery: ASSISTANT_CANDIDATE_CAPABILITIES, candidateGeneration: ASSISTANT_CANDIDATE_CAPABILITIES }),
     authorization,
     models,
-    run
+    run,
+    resume: (input) => run(input),
+    cancel: async (input) => {
+      if (isCliExecutorBackend(options.env)) {
+        if (!options.executor) throw new Error("宿主未配置执行器");
+        await options.executor.cancel({ executor: "local-agent", owner: input.owner, requestId: input.requestId });
+      }
+    },
+    query: async (input) => {
+      if (isCliExecutorBackend(options.env)) {
+        if (!options.executor) throw new Error("宿主未配置执行器");
+        const outcome = await options.executor.query({ executor: "local-agent", owner: input.owner, requestId: input.requestId });
+        return outcome ? unwrapOutcome(outcome) : null;
+      }
+      return null;
+    }
   };
 }
 

@@ -55,3 +55,9 @@ export const OAUTH_AGENT_PROVIDERS: readonly OAuthAgentProvider[] = [
 export const OAUTH_AGENT_GENERATION_ROLE_IDS = {
   model3d: "standard-agent-roles/model-author"
 } as const;
+
+/** 是否使用基于 woohaa3-cli 的执行器后端。 */
+export function isCliExecutorBackend(env?: Record<string, string | undefined>): boolean {
+  return (env?.WOOHAA3_EXECUTOR_BACKEND ?? process.env.WOOHAA3_EXECUTOR_BACKEND) === "cli";
+}
+

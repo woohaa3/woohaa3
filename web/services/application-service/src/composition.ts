@@ -59,6 +59,7 @@ import { createAgentConnectionRegistry, type AgentConnectionRegistry } from "./e
 import { createAgentRoleRegistry, type AgentRoleRegistry } from "./agent-roles/registry.js";
 import { createExtensionExecutorRuntime } from "./extensions/executor-runtime.js";
 import { createRuntimeConversationAdapter, type HostRuntimeOptions } from "./extensions/agent-runtime-adapter.js";
+import { resolveExecutorBackend } from "./extensions/executor-backend.js";
 import { createAgentConversationService, type AgentConversationService } from "./extensions/agent-conversation-service.js";
 import { createAgentConversationApiHandler, type AgentConversationApiHandler } from "./api/agent-conversation-api.js";
 import { createSkillMediaService, type SkillMediaCanvasPort, type SkillMediaAuthorizer } from "./skill-media/index.js";
@@ -432,7 +433,21 @@ export function createApplicationService(options: ApplicationServiceOptions = {}
     };
   };
 
-  const executorRuntime = createExtensionExecutorRuntime(options.agentRuntime);
+  const agentRuntimeOptions: HostRuntimeOptions | undefined = options.agentRuntime
+    ? Object.defineProperty(
+        Object.create(
+          Object.getPrototypeOf(options.agentRuntime),
+          Object.getOwnPropertyDescriptors(options.agentRuntime)
+        ),
+        "backend",
+        {
+          value: options.agentRuntime.backend ?? resolveExecutorBackend(env),
+          enumerable: true,
+          configurable: true
+        }
+      ) as HostRuntimeOptions
+    : undefined;
+  const executorRuntime = createExtensionExecutorRuntime(agentRuntimeOptions);
   const extensionHost = options.host ?? createApplicationExtensionHost({
     activateExecutors: executorRuntime.activate,
     logger: options.logger,
@@ -484,8 +499,8 @@ export function createApplicationService(options: ApplicationServiceOptions = {}
       ? createRuntimeConversationAdapter(handle.adapter, executorRuntime.optionsFor(handle.owner.extensionId, handle.owner.configVersion, handle.adapter.runtimeExecutor), agentConnections)
       : handle.adapter
   });
-  const canvasAgentWorkspaces = options.canvasAgentWorkspace && options.agentRuntime
-    ? new CanvasAgentWorkspaceService({ runtime: options.agentRuntime, store: conversationStore, authorize: options.canvasAgentWorkspace.authorize }) : null;
+  const canvasAgentWorkspaces = options.canvasAgentWorkspace && agentRuntimeOptions
+    ? new CanvasAgentWorkspaceService({ runtime: agentRuntimeOptions, store: conversationStore, authorize: options.canvasAgentWorkspace.authorize }) : null;
   const agentConversations = createAgentConversationService({
     ...(canvasAgentWorkspaces ? { canvasAgentWorkspaces } : {}),
     store: conversationStore,

@@ -194,6 +194,7 @@ export function createChatGptService(options: ChatGptServiceOptions): ChatGptSer
   const models = createChatGptModelCatalog({ ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) });
 
   const codex: CodexAdapter = createExecutorCodexAdapter({
+    env: options.env,
     executor: options.executor,
     codexHomeDir: config.codexHomeDir,
     workspaceDir: config.workspaceDir,

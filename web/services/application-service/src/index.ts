@@ -28,6 +28,8 @@ export * from "./extensions/agent-connection-registry.js";
 export * from "./extensions/agent-conversation-projection.js";
 export * from "./extensions/agent-conversation-service.js";
 export * from "./extensions/agent-runtime-adapter.js";
+export * from "./extensions/executor-backend.js";
+export * from "./extensions/cli-executor-client.js";
 export * from "./agent-roles/registry.js";
 export * from "./repository/extension-document-store.js";
 export * from "./repository/mongo-extension-document-store.js";

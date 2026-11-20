@@ -18,6 +18,7 @@ import { scanExtensions } from './lib/extension-scan.mjs';
 import { loadBuildProfile } from './lib/build-profile.mjs';
 import { applySiteDefaultEnabled } from './lib/site-extension-defaults.mjs';
 import { nodeDownloadArgs } from './lib/node-download-args.mjs';
+import { resolveWoohaa3CliBinary, computeBinaryBuildDigest } from './lib/woohaa3-cli-binary.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const run=(command,args,options={})=>execFileSync(command,args,{cwd:root,stdio:'inherit',windowsHide:true,...options});
 /** 随包执行器 CLI：桌面宿主用它启动/复用 workspace 级 daemon。 */
@@ -81,7 +82,22 @@ export async function prepareDesktopHost({output=path.join(root,'.local/desktop-
  const {node,nodeSha256:actual}=await prepareDesktopNode();
  // Rebuild the staging tree. Never copy user configuration from source packages.
  fs.rmSync(output,{recursive:true,force:true});fs.mkdirSync(output,{recursive:true});
- stageExecutorRuntime(output);
+ const executorBackend=process.env.WOOHAA3_EXECUTOR_BACKEND==='cli'?'cli':'legacy';
+ const cliSource=resolveWoohaa3CliBinary({root,env:process.env});
+ let cliManifest=null;
+ if(cliSource&&fs.existsSync(cliSource)){
+  const cliDest=path.join(output,'bin',process.platform==='win32'?'woohaa3-cli.exe':'woohaa3-cli');
+  fs.mkdirSync(path.dirname(cliDest),{recursive:true});
+  fs.copyFileSync(cliSource,cliDest);
+  fs.chmodSync(cliDest,0o755);
+  const cliSha256=computeBinaryBuildDigest(cliDest);
+  cliManifest={path:path.relative(output,cliDest).split(path.sep).join('/'),sha256:cliSha256};
+ }else if(executorBackend==='cli'){
+  throw new Error('WOOHAA3_EXECUTOR_BACKEND=cli 但未找到原生 woohaa3-cli 可执行文件');
+ }
+ if(executorBackend==='legacy'){
+  stageExecutorRuntime(output);
+ }
  const yaml=createRequire(path.join(root,'web/backend/package.json'))('yaml');
  const state=new Map();state.platform=process.platform;state.arch=process.arch;state.runtimeOnly=true;state.excludeDependency=isExternalDesktopDependency;state.packageExtensions=yaml.parse(fs.readFileSync(path.join(root,'web/pnpm-workspace.yaml'),'utf8')).packageExtensions??{};
  attachRuntimePackage(path.join(root,'web/backend'),path.join(output,'backend-runtime'),output,state);
@@ -137,7 +153,7 @@ export async function prepareDesktopHost({output=path.join(root,'.local/desktop-
  fs.writeFileSync(path.join(output,'runtime-npm-scripts.audit.json'),JSON.stringify(scriptAudit,null,2)+'\n');
  fs.writeFileSync(path.join(output,'runtime-npm-toolchain.json'),JSON.stringify({schema:1,node:DESKTOP_NODE_VERSION,npmCli:path.relative(output,npmCli.npmCli).split(path.sep).join('/'),bytes:npmCli.bytes},null,2)+'\n');
  if(process.platform==='win32')writeRuntimeLinks(output,state.links??[]);
- fs.writeFileSync(path.join(output,'host-manifest.json'),JSON.stringify({schema:1,version:appVersion,build,nodeVersion:DESKTOP_NODE_VERSION,nodeSha256:actual,extensions,packages:state.size,npmCli:path.relative(output,npmCli.npmCli).split(path.sep).join('/'),npmLock:'runtime-npm-lock.json',inventory:[...state.keys()].map(dir=>{const pkg=JSON.parse(fs.readFileSync(path.join(dir,'package.json'),'utf8'));return {name:pkg.name,version:pkg.version};})},null,2));
+ fs.writeFileSync(path.join(output,'host-manifest.json'),JSON.stringify({schema:1,version:appVersion,build,nodeVersion:DESKTOP_NODE_VERSION,nodeSha256:actual,extensions,packages:state.size,npmCli:path.relative(output,npmCli.npmCli).split(path.sep).join('/'),npmLock:'runtime-npm-lock.json',...(cliManifest?{cli:cliManifest}:{}),inventory:[...state.keys()].map(dir=>{const pkg=JSON.parse(fs.readFileSync(path.join(dir,'package.json'),'utf8'));return {name:pkg.name,version:pkg.version};})},null,2));
  assertPortableTree(output);
  console.log(`[desktop-host] ${state.size} packages, ${extensions.length} extensions → ${output}`);
  return {resourceRoot:output,node,nodeVersion:DESKTOP_NODE_VERSION,nodeSha256:actual,extensions,packages:state.size,npmCli:npmCli.npmCli};
@@ -156,7 +172,16 @@ export function developmentModuleRoot(){
 export async function prepareDevelopmentHost(){
  const prepared=await prepareDesktopNode();const artifact=nodeArtifact();const suffix=process.platform==='win32'?'.exe':'';
  const output=path.join(root,'.local/desktop-dev-host');fs.mkdirSync(output,{recursive:true});
- ensureExecutorBundle();
+ const devExecutorBackend=process.env.WOOHAA3_EXECUTOR_BACKEND==='cli'?'cli':'legacy';
+ if(devExecutorBackend==='legacy')ensureExecutorBundle();
+ const devCliSource=resolveWoohaa3CliBinary({root,env:process.env});
+ if(devCliSource&&fs.existsSync(devCliSource)){
+  const destDir=path.join(output,'bin');fs.mkdirSync(destDir,{recursive:true});
+  const dest=path.join(destDir,process.platform==='win32'?'woohaa3-cli.exe':'woohaa3-cli');
+  if(!fs.existsSync(dest)){
+   if(process.platform==='win32')fs.copyFileSync(devCliSource,dest);else fs.symlinkSync(devCliSource,dest);
+  }
+ }
  const moduleRoot=developmentModuleRoot();
  const executorLink=path.join(output,'executor-runtime');if(!fs.existsSync(executorLink))fs.symlinkSync(path.join(root,'packages/execution-runtime'),executorLink,process.platform==='win32'?'junction':'dir');
  const backendLink=path.join(output,'backend-runtime');if(!fs.existsSync(backendLink))fs.symlinkSync(moduleRoot,backendLink,process.platform==='win32'?'junction':'dir');

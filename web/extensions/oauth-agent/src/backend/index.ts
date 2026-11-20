@@ -27,6 +27,8 @@ import { createChatGptConversationAdapter, CHATGPT_CONVERSATION_ADAPTER_ID } fro
 import type { ChatGptCanvasPorts } from "./ports.js";
 
 export type OAuthAgentExtensionOptions = {
+  /** 部署 env（缺省读 process.env；宿主组合注入自身生效 env）。 */
+  env?: Record<string, string | undefined>;
   /** 服务选项覆盖（测试注入 fake SDK/fetch/端口）。 */
   serviceOptions?: Partial<ChatGptServiceOptions>;
   /** 部署是否配置了可信应用认证适配器（决定 owner 是否走本地会话 fallback）。缺省 false（本地开发）。 */
@@ -90,6 +92,7 @@ export function createOAuthAgentExtension(options: OAuthAgentExtensionOptions = 
           }
         : undefined;
       const service = createChatGptService({
+        env: options.env ?? (process.env as Record<string, string | undefined>),
         executor: host.services.executor,
         canvasPorts,
         ...(prepareGenerationRole ? { prepareGenerationRole } : {}),

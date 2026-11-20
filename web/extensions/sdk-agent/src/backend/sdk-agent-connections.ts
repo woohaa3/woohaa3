@@ -15,6 +15,8 @@ import { projectReasoningCapability } from "./adapters/reasoning.js";
 import { ASSISTANT_CANDIDATE_CAPABILITIES } from "@woohaa3/agent-connections";
 
 export type SdkAgentRuntimeOptions = {
+  /** 部署环境变量（用于检测 cli/legacy 灰度后端）。 */
+  env?: Record<string, string | undefined>;
   /** Runtime-resolved canvas cwd, independent of private harness configuration. */
   workspace?: { cwd: string };
   service: Pick<ConnectionService, "get" | "list" | "readCredential" | "credentialConfigured" | "setRuntimeProbe" | "resolveNativeBinding" | "setNativeBinding" | "setStatus">;

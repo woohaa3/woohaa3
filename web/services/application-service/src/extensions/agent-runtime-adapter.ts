@@ -12,14 +12,25 @@ import type {
 } from "@woohaa3/contracts";
 import type { AgentConnectionRegistry } from "./agent-connection-registry.js";
 import { createHash } from "node:crypto";
-import { createExecutorClient, followTurn } from "woohaa3-executor/client";
-import type { RuntimeEvent, TurnView } from "woohaa3-executor/protocol";
+import type { RuntimeEvent } from "woohaa3-executor/protocol";
+import {
+  createUnifiedExecutorClient,
+  followUnifiedTurn,
+  type ExecutorBackendMode,
+  type UnifiedTurnView
+} from "./executor-backend.js";
 
 export type HostRuntimeOptions = {
   socketPath: string;
   token: string;
   workspaceKey: string;
   executor: string;
+  /** 可选覆盖执行器后端模式；缺省按 `WOOHAA3_EXECUTOR_BACKEND` 解析。 */
+  backend?: ExecutorBackendMode;
+  /** `cli` 模式下可选的状态目录（用于解析 `<stateDir>/runtime/identity.json`）。 */
+  stateDir?: string;
+  /** `cli` 模式下可选的显式 `identity.json` 路径。 */
+  identityPath?: string;
   ensure?: () => Promise<void>;
   hostCalls?: {
     registerCall(
@@ -53,24 +64,30 @@ export function runtimeTurnId(owner: string, requestId: string): string {
 
 /** 产物事实来自 daemon journal，不能依赖宿主与执行器共享内存。 */
 export async function readRuntimeGeneratedImages(
-  options: Pick<HostRuntimeOptions, "socketPath" | "token" | "workspaceKey">,
+  options: Pick<HostRuntimeOptions, "socketPath" | "token" | "workspaceKey" | "backend" | "stateDir" | "identityPath">,
   owner: string,
   requestId: string
 ): Promise<{ codexHome: string; paths: string[] }> {
-  if (!options.socketPath || !options.token || !options.workspaceKey) throw new Error("宿主未配置独立执行器");
-  const client = createExecutorClient(options);
+  const hasDirect = Boolean(options.socketPath && options.token && options.workspaceKey);
+  const hasIdentity = Boolean(options.identityPath || options.stateDir);
+  if (!hasDirect && !hasIdentity) throw new Error("宿主未配置独立执行器");
+  const client = createUnifiedExecutorClient(options);
   const page = await client.turnEvents(runtimeTurnId(owner, requestId));
   const images = page.events.filter((event) => event.type === "generated-image").map((event) => event.payload as { savedPath: string; codexHome: string });
   if (images.length === 0) throw new Error("本回合尚未登记生图产物");
   return { codexHome: images[0]!.codexHome, paths: images.map((image) => image.savedPath) };
 }
 
-function outcomeFromView(view: TurnView | null): AgentAdapterRunOutcome | null {
+function outcomeFromView(view: UnifiedTurnView | null): AgentAdapterRunOutcome | null {
   if (!view) return null;
-  const result = view.result as { outcome?: AgentAdapterRunOutcome } | undefined;
+  const result = view.result as { outcome?: AgentAdapterRunOutcome; final_text?: string } | undefined;
   if (view.status === "cancelled" || view.status === "failed") return { ...result?.outcome, status: view.status, error: view.error };
   if (result?.outcome) return result.outcome;
-  if (view.status === "succeeded") return { status: "succeeded" };
+  if (view.status === "succeeded") {
+    return typeof result?.final_text === "string"
+      ? { status: "succeeded", assistantText: result.final_text }
+      : { status: "succeeded" };
+  }
   return null;
 }
 
@@ -78,12 +95,17 @@ function mapRuntimeEvent(event: RuntimeEvent): AgentConversationAdapterEvent | n
   const payload = event.payload as Record<string, unknown> | undefined;
   if (!payload || typeof payload !== "object") return null;
   if (event.type === "message" && typeof payload.content === "string") {
+    const streamId = typeof payload.streamId === "string"
+      ? payload.streamId
+      : typeof payload.stream_id === "string"
+        ? payload.stream_id
+        : undefined;
     return {
       type: "message",
       role: payload.role === "system" ? "system" : "assistant",
       content: payload.content,
       ...(payload.delivery === "append" || payload.delivery === "replace" ? { delivery: payload.delivery } : {}),
-      ...(typeof payload.streamId === "string" ? { streamId: payload.streamId } : {})
+      ...(streamId ? { streamId } : {})
     };
   }
   if (event.type === "stage") {
@@ -95,18 +117,28 @@ function mapRuntimeEvent(event: RuntimeEvent): AgentConversationAdapterEvent | n
     };
   }
   if (event.type === "tool-started") {
+    const callId = typeof payload.callId === "string"
+      ? payload.callId
+      : typeof payload.call_id === "string"
+        ? payload.call_id
+        : undefined;
     return {
       type: "tool-started",
       tool: typeof payload.tool === "string" ? payload.tool : "tool",
-      ...(typeof payload.callId === "string" ? { callId: payload.callId } : {}),
+      ...(callId ? { callId } : {}),
       ...(typeof payload.summary === "string" ? { summary: payload.summary } : {})
     };
   }
   if (event.type === "tool-completed") {
+    const callId = typeof payload.callId === "string"
+      ? payload.callId
+      : typeof payload.call_id === "string"
+        ? payload.call_id
+        : undefined;
     return {
       type: "tool-completed",
       tool: typeof payload.tool === "string" ? payload.tool : "tool",
-      ...(typeof payload.callId === "string" ? { callId: payload.callId } : {}),
+      ...(callId ? { callId } : {}),
       ok: payload.ok === true,
       ...(typeof payload.summary === "string" ? { summary: payload.summary } : {})
     };
@@ -130,10 +162,13 @@ export function createRuntimeConversationAdapter(
   options: HostRuntimeOptions | undefined,
   connections?: Pick<AgentConnectionRegistry, "getConnection">
 ): AgentConversationAdapter {
-  const client = options ? createExecutorClient({
+  const client = options ? createUnifiedExecutorClient({
     socketPath: options.socketPath,
     token: options.token,
-    workspaceKey: options.workspaceKey
+    workspaceKey: options.workspaceKey,
+    ...(options.backend ? { backend: options.backend } : {}),
+    ...(options.stateDir ? { stateDir: options.stateDir } : {}),
+    ...(options.identityPath ? { identityPath: options.identityPath } : {})
   }) : null;
   /**
    * 宿主重启接管（任务 3.2）：只查询既有 journal 并继续跟随，不重新提交、不重新推理。
@@ -154,16 +189,24 @@ export function createRuntimeConversationAdapter(
     const executionId = runtimeTurnId(input.owner, input.requestId);
     const existing = await client.queryTurn(executionId).catch(() => null);
     if (!existing) return null;
+    if (client.backend === "cli" && existing.status !== "succeeded" && existing.status !== "failed" && existing.status !== "cancelled") {
+      await client.adoptTurn({
+        turnId: executionId,
+        ownerId: options.workspaceKey,
+        requestId: input.requestId,
+        owner: input.owner
+      }).catch(() => undefined);
+    }
     const since = typeof input.resumeCursor === "number"
       ? input.resumeCursor
       : (await client.turnEvents(executionId, 0)).cursor;
-    await followTurn(client, executionId, {
+    await followUnifiedTurn(client, executionId, {
       intervalMs: 150,
       since,
       signal: input.signal,
       onEvent: (event) => deliverRuntimeEvent(input, event)
     });
-    await client.call("turn.drain", { turnId: executionId });
+    await client.drainTurn(executionId);
     return outcomeFromView(await client.queryTurn(executionId));
   };
 
@@ -239,7 +282,7 @@ export function createRuntimeConversationAdapter(
         });
         // 取消可能先于 turn.run 受理到达 daemon；受理后再确认一次。
         if (input.signal.aborted) abort();
-        await followTurn(client, turn.turnId, {
+        await followUnifiedTurn(client, turn.turnId, {
           intervalMs: 150,
           signal: input.signal,
           onEvent: (event) => {
@@ -247,7 +290,7 @@ export function createRuntimeConversationAdapter(
           }
         });
         await cancellation;
-        await client.call("turn.drain", { turnId: executionId });
+        await client.drainTurn(executionId);
         const final = await client.queryTurn(executionId);
         return outcomeFromView(final) ?? { status: "failed", error: { code: "runtime-failed", message: "执行器未返回终态" } };
       } catch (error) {
@@ -259,13 +302,14 @@ export function createRuntimeConversationAdapter(
     },
     async cancel(input) {
       if (!client) throw new Error("宿主未配置独立执行器");
-      await client.cancelTurn(runtimeTurnId(input.owner, input.requestId));
-      await client.call("turn.drain", { turnId: runtimeTurnId(input.owner, input.requestId) });
+      const executionId = runtimeTurnId(input.owner, input.requestId);
+      await client.cancelTurn(executionId);
+      await client.drainTurn(executionId);
     },
     async query(input) {
       if (!client) throw new Error("宿主未配置独立执行器");
       const view = await client.queryTurn(runtimeTurnId(input.owner, input.requestId));
-      if (!view || view.status === "queued" || view.status === "running") return null;
+      if (!view || view.status === "queued" || view.status === "running" || view.status === "materializing") return null;
       return outcomeFromView(view);
     },
     resume

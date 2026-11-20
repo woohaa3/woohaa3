@@ -43,6 +43,7 @@ import { scanExtensions } from './lib/extension-scan.mjs';
 import { loadBuildProfile, buildDefines, describeBuildProfile } from './lib/build-profile.mjs';
 import { applySiteDefaultEnabled } from './lib/site-extension-defaults.mjs';
 import { assertRuntimeNpmLockCurrent, auditRuntimeNpmScripts } from './lib/runtime-npm-manifest.mjs';
+import { resolveWoohaa3CliBinary, computeBinaryBuildDigest } from './lib/woohaa3-cli-binary.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CLIENT_ROOT = path.resolve(HERE, '..');
@@ -692,6 +693,20 @@ export async function prepareWebHost({
 
   // 7) 启动器与清单
   fs.copyFileSync(path.join(layout.scriptsDir, 'web-host.mjs'), path.join(output, 'web-host.mjs'));
+  const executorBackend = process.env.WOOHAA3_EXECUTOR_BACKEND === 'cli' ? 'cli' : 'legacy';
+  const cliSource = resolveWoohaa3CliBinary({ root: clientRoot, env: process.env });
+  let cliManifest = null;
+  if (cliSource && fs.existsSync(cliSource)) {
+    const cliDest = path.join(output, 'bin', process.platform === 'win32' ? 'woohaa3-cli.exe' : 'woohaa3-cli');
+    fs.mkdirSync(path.dirname(cliDest), { recursive: true });
+    fs.copyFileSync(cliSource, cliDest);
+    fs.chmodSync(cliDest, 0o755);
+    const cliSha256 = computeBinaryBuildDigest(cliDest);
+    cliManifest = { path: path.relative(output, cliDest).split(path.sep).join('/'), sha256: cliSha256 };
+  } else if (executorBackend === 'cli') {
+    throw new Error('WOOHAA3_EXECUTOR_BACKEND=cli 但未找到原生 woohaa3-cli 可执行文件');
+  }
+
   const artifact = webNodeArtifact();
   const manifest = {
     schema: 1,
@@ -705,6 +720,7 @@ export async function prepareWebHost({
     tools: { npm: path.relative(output, npmCli.npmCli).split(path.sep).join('/') },
     runtime: { npmLock: 'runtime-npm-lock.json' },
     extensions: installed,
+    ...(cliManifest ? { cli: cliManifest } : {}),
     // 版本标识：`--status` 与部署脚本靠它回答「目标机上跑的是哪一版」。
     // 部署脚本用 `--commit` 显式传入（与它校验的工作区一致），避免「打包时的 HEAD」
     // 与「部署脚本以为的版本」是两次取值、事后对不上。

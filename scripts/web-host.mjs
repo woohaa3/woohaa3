@@ -38,6 +38,7 @@ const { loadExtensionHost } = await load('extension-host.mjs');
 const { buildWebHostEnvironment } = await load('web-host-environment.mjs');
 const { createAgentSupervisorHost } = await load('agent-runtime-supervisor-host.mjs');
 const { hashKey, agentRuntimeDirectory } = await load('agent-runtime-endpoints.mjs');
+const { resolveWoohaa3CliBinary } = await load('woohaa3-cli-binary.mjs');
 
 function arg(name, fallback) {
   const index = process.argv.indexOf(`--${name}`);
@@ -115,16 +116,42 @@ async function main() {
 
   // 独立执行器：声明 `executors` 的扩展（sdk-agent / local-agent / oauth-agent）靠它执行。
   // 拿不到就如实缺省——画布与本地文件不受影响，插件激活时按真实原因失败，不伪装成「没有模型」。
+  const executorBackend = process.env.WOOHAA3_EXECUTOR_BACKEND === 'cli' ? 'cli' : 'legacy';
   const executor = resolveExecutorRuntime(resourceRoot);
   let agentRuntime = null;
   let supervisor = null;
-  if (executor.scriptPath) {
+  if (executorBackend === 'cli') {
+    const cliBin = process.env.WOOHAA3_CLI_BIN || resolveWoohaa3CliBinary({ root: resourceRoot, resourceRoot, env: process.env });
+    if (cliBin) {
+      try {
+        const runtimeDir = agentRuntimeDirectory({ root: dataDir });
+        supervisor = createAgentSupervisorHost({
+          root: resourceRoot,
+          runtimeDir,
+          workspaceKey: hashKey(path.resolve(dataDir)),
+          backend: 'cli',
+          cliBin,
+          log: (message) => process.stderr.write(`[agent-runtime] ${message}\n`)
+        });
+        agentRuntime = await supervisor.ensure();
+        supervisor.startWatch();
+        process.stderr.write(`[agent-runtime] 执行器就绪 pid=${agentRuntime.pid} reused=${agentRuntime.reused}\n`);
+      } catch (error) {
+        supervisor = null;
+        agentRuntime = null;
+        process.stderr.write(`[web-host] 执行器运行时不可用：${error instanceof Error ? error.message : String(error)}\n`);
+      }
+    } else {
+      process.stderr.write('[web-host] 未找到原生 woohaa3-cli 可执行文件，需要执行器的扩展将不可用\n');
+    }
+  } else if (executor.scriptPath) {
     try {
       const runtimeDir = agentRuntimeDirectory({ root: dataDir });
       supervisor = createAgentSupervisorHost({
         root: resourceRoot,
         runtimeDir,
         workspaceKey: hashKey(path.resolve(dataDir)),
+        backend: 'legacy',
         scriptPath: executor.scriptPath,
         // 制品升级（重新部署换了执行器构建）时停掉旧 daemon 再起新的。
         expectedRuntimeBuild: createHash('sha256').update(fs.readFileSync(executor.scriptPath)).digest('hex').slice(0, 32),
@@ -145,6 +172,8 @@ async function main() {
   }
 
   const env = buildWebHostEnvironment({ resourceRoot, dataDir, host, port, basePath, runtimeInstall: runtimeInstall === 'disabled' ? 'disabled' : 'enabled', agentRuntime });
+  if (process.env.WOOHAA3_EXECUTOR_BACKEND) env.WOOHAA3_EXECUTOR_BACKEND = process.env.WOOHAA3_EXECUTOR_BACKEND;
+  if (process.env.WOOHAA3_CLI_BIN) env.WOOHAA3_CLI_BIN = process.env.WOOHAA3_CLI_BIN;
   const pageTitle = resolveAppPageTitle(env);
   // 后端产物是独立 bundle：必须在设置完 env 之后加载，它读的是 process.env。
   Object.assign(process.env, env);
