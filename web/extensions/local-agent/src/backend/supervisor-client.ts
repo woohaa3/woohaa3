@@ -5,7 +5,13 @@ import path from "node:path";
 import type { ProcessHandle, ProcessManager, ProcessManagerOptions, StdioConnection } from "./process-manager.js";
 
 type SupervisorConfig = { socketPath: string; token: string; workspaceKey: string; portRange: { min: number; max: number } };
-type SupervisorResponse = { id: number; ok: boolean; result?: Record<string, unknown>; error?: string };
+type SupervisorResponse = {
+  jsonrpc?: string;
+  id: number;
+  ok?: boolean;
+  result?: Record<string, unknown>;
+  error?: string | { code?: number; message?: string };
+};
 
 function splitLines(onLine: (line: string) => void) {
   let buffer = "";
@@ -78,12 +84,22 @@ export function createSupervisorProcessManager(options: ProcessManagerOptions, s
           if (response.id !== id) continue;
           clearTimeout(timer);
           socket.end();
-          if (response.ok) resolve(response.result ?? {});
-          else reject(new Error(response.error ?? "Agent Supervisor 请求失败"));
+          if (response.error !== undefined && response.error !== null) {
+            const msg = typeof response.error === "string"
+              ? response.error
+              : (typeof response.error.message === "string" && response.error.message.length > 0
+                ? response.error.message
+                : "Agent Supervisor 请求失败");
+            reject(new Error(msg));
+          } else if (response.ok === false) {
+            reject(new Error("Agent Supervisor 请求失败"));
+          } else {
+            resolve((response.result as Record<string, unknown>) ?? {});
+          }
         }
       });
       socket.once("error", error => { clearTimeout(timer); reject(error); });
-      socket.write(JSON.stringify({ id, token: supervisor.token, workspaceKey: supervisor.workspaceKey, method, params }) + "\n");
+      socket.write(JSON.stringify({ jsonrpc: "2.0", id, token: supervisor.token, workspaceKey: supervisor.workspaceKey, method, params }) + "\n");
     });
   };
 
@@ -137,12 +153,23 @@ export function createSupervisorProcessManager(options: ProcessManagerOptions, s
       command: await options.executableFor(input.adapterId), args: [...input.args], cwd: workDir,
       env, kind: input.kind, ...(httpHeaders ? { httpHeaders } : {}), portMin: supervisor.portRange.min, portMax: supervisor.portRange.max
     });
+    const loopbackUrl = typeof result.loopbackUrl === "string"
+      ? result.loopbackUrl
+      : typeof result.loopback_url === "string"
+        ? result.loopback_url
+        : null;
+    const stdioPath = typeof result.stdioPath === "string"
+      ? result.stdioPath
+      : typeof result.stdio_path === "string"
+        ? result.stdio_path
+        : null;
+    const startedAt = Number(result.startedAt ?? result.started_at ?? Date.now());
     const handle: ProcessHandle = {
       key, adapterId: input.adapterId, owner: input.owner, connectionId: input.connectionId, kind: input.kind,
-      loopbackUrl: typeof result.loopbackUrl === "string" ? result.loopbackUrl : null,
+      loopbackUrl,
       ...(result.httpHeaders && typeof result.httpHeaders === "object" ? { httpHeaders: result.httpHeaders as Record<string, string> } : httpHeaders ? { httpHeaders } : {}),
-      pid: typeof result.pid === "number" ? result.pid : undefined, workDir, configDir, startedAt: Number(result.startedAt ?? Date.now()),
-      ...(input.kind === "stdio" && typeof result.stdioPath === "string" ? { stdio: await stdio(result.stdioPath) } : {})
+      pid: typeof result.pid === "number" ? result.pid : undefined, workDir, configDir, startedAt,
+      ...(input.kind === "stdio" && stdioPath ? { stdio: await stdio(stdioPath) } : {})
     };
     handles.set(key, handle);
     return handle;

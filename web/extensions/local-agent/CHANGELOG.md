@@ -15,3 +15,7 @@
 ## 0.2.0
 
 - 2026-11-20 `0.2.0`（上一版 `0.1.3`）：feat(phase3): dual-track WOOHAA3_EXECUTOR_BACKEND=legacy|cli integration across app-service, extensions, backend & scripts
+
+## 0.2.1
+
+- 2026-11-21 `0.2.1`（上一版 `0.2.0`）：fix(backend): wire agent runtime env into runtime-components and normalize cli availability status

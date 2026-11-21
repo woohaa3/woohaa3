@@ -42,9 +42,9 @@ describe("Agent Supervisor 客户端", () => {
         buffer = lines.pop() ?? "";
         for (const line of lines) {
           if (!line) continue;
-          const message = JSON.parse(line) as { id: number; method: string; params?: Record<string, unknown> };
+          const message = JSON.parse(line) as { jsonrpc?: string; id: number; method: string; params?: Record<string, unknown> };
           requests.push(message);
-          socket.write(`${JSON.stringify({ id: message.id, ok: true, result: { pid: 4321, loopbackUrl: "http://127.0.0.1:42001", startedAt: 1 } })}\n`);
+          socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { pid: 4321, loopback_url: "http://127.0.0.1:42001", started_at: 1 } })}\n`);
         }
       });
     });
@@ -65,7 +65,8 @@ describe("Agent Supervisor 客户端", () => {
     // 请求发出去时 cwd 必须已经存在，否则 supervisor 侧只会得到一句误导性的 ENOENT。
     expect(existsSync(handle.workDir)).toBe(true);
     expect(existsSync(handle.configDir)).toBe(true);
-    expect(requests.find(request => request.method === "proc.ensure")?.params).toMatchObject({ cwd: handle.workDir });
+    expect(handle.loopbackUrl).toBe("http://127.0.0.1:42001");
+    expect(requests.find(request => request.method === "proc.ensure")).toMatchObject({ jsonrpc: "2.0", params: { cwd: handle.workDir } });
   });
 
   it("Supervisor 不在时给出可执行的错误，而不是裸 connect ENOENT", async () => {

@@ -415,51 +415,56 @@ export const applicationPlugin: HostPlugin<ApplicationPluginConfig> = {
       // released against that same application ledger. Failed/cancelled turns
       // never create completion history.
       onTurnSettled: ({ turn, status }) => {
-        const runId = turn.runId ?? turn.requestId;
+        const primaryRunId = turn.runId ?? turn.requestId;
+        const settleRunIds = turn.runId && turn.runId !== turn.requestId
+          ? [turn.runId, turn.requestId]
+          : [primaryRunId];
         // 失败/取消的回合不再保留工具授予（用户停止、扩展停用、运行时停止都经同一条结算路径）。
-        if (status === "cancelled" || status === "failed") ctx.toolGrants.revoke(runId, turn.owner);
+        if (status === "cancelled" || status === "failed") {
+          for (const id of settleRunIds) ctx.toolGrants.revoke(id, turn.owner);
+        }
         const assistantWorld = ctx.canvas.assistantWorld;
         if (!assistantWorld) return;
-        const input = {
-          canvasId: turn.canvasId,
-          // Most adapters use the conversation request as their world run id.
-          // Image-director executes a persisted child attempt (`requestId:1`),
-          // which must be settled by its exact id or the durable lease remains.
-          runId,
-          status,
-          evidence: { owner: turn.owner, requestId: turn.requestId, turnId: turn.turnId }
-        } as const;
-        // The settle hook is synchronous, but the trusted host-completion fact
-        // and the T08 history write are asynchronous. Consume a structured
-        // failure and retry with backoff; the durable fact also survives a
-        // restart and is replayed by the canvas composition.
         const retryDelays = [250, 1_000, 4_000] as const;
-        const attempt = (remaining: number): void => {
-          void assistantWorld.settleRun(input).then((result) => {
-            if (result.ok) return;
-            ctx.log.scope("application")({
-              event: "assistant-world-settle-failed",
-              canvasId: turn.canvasId,
-              requestId: turn.requestId,
-              code: result.code,
-              remaining
+        for (const runId of settleRunIds) {
+          const input = {
+            canvasId: turn.canvasId,
+            // Most adapters acquire spatial leases under `turn.requestId` even when returning a
+            // native session id in `turn.runId` (e.g. OpenCode `ses_...`); image-director uses
+            // `requestId:1`. Settle both distinct ids so no spatial lease can ever leak.
+            runId,
+            status,
+            evidence: { owner: turn.owner, requestId: turn.requestId, turnId: turn.turnId }
+          } as const;
+          const attempt = (remaining: number): void => {
+            void assistantWorld.settleRun(input).then((result) => {
+              if (result.ok) return;
+              ctx.log.scope("application")({
+                event: "assistant-world-settle-failed",
+                canvasId: turn.canvasId,
+                requestId: turn.requestId,
+                runId,
+                code: result.code,
+                remaining
+              });
+              if (remaining <= 0) return;
+              const timer = setTimeout(
+                () => attempt(remaining - 1),
+                retryDelays[retryDelays.length - remaining] ?? retryDelays[retryDelays.length - 1]
+              );
+              timer.unref?.();
+            }).catch((error) => {
+              ctx.log.scope("application")({
+                event: "assistant-world-settle-error",
+                canvasId: turn.canvasId,
+                requestId: turn.requestId,
+                runId,
+                message: error instanceof Error ? error.message : "unknown"
+              });
             });
-            if (remaining <= 0) return;
-            const timer = setTimeout(
-              () => attempt(remaining - 1),
-              retryDelays[retryDelays.length - remaining] ?? retryDelays[retryDelays.length - 1]
-            );
-            timer.unref?.();
-          }).catch((error) => {
-            ctx.log.scope("application")({
-              event: "assistant-world-settle-error",
-              canvasId: turn.canvasId,
-              requestId: turn.requestId,
-              message: error instanceof Error ? error.message : "unknown"
-            });
-          });
-        };
-        attempt(retryDelays.length);
+          };
+          attempt(retryDelays.length);
+        }
       },
       serviceConnectionProviders: () => generation.list(),
       serviceConnectionSources: {

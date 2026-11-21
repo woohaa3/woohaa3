@@ -187,7 +187,14 @@ export function createLocalAgentExtension(
 
       const runtimeOptions: LocalAgentRuntimeOptions = {
         env,
-        executor: options.executor ?? host.services.executor,
+        // 本机服务器子进程（codex app-server / opencode serve / codebuddy）统一由 woohaa3-cli proc.ensure/proc.stop 监管，
+        // 协议层保留完整的受控 MCP 注册、mcpServerStatus/list 就绪等待、thread/unsubscribe 授权轮换与画布写入校验；
+        // 仅在显式指定 options.executor 或 WOOHAA3_LOCAL_AGENT_TURN_MODE=cli 时走 daemon turn.run 直通路径。
+        ...(options.executor
+          ? { executor: options.executor }
+          : env.WOOHAA3_LOCAL_AGENT_TURN_MODE === "cli"
+            ? { executor: host.services.executor }
+            : {}),
         ...(host.services.authoring?.authoring ? { authoring: host.services.authoring.authoring } : {}),
         service,
         // 停用后拒绝新回合（dispose 期间置 false）；是否可用由站点插件开关决定。
