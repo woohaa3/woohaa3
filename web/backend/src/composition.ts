@@ -321,7 +321,13 @@ export async function createBackendService(options: BackendServiceOptions = {}):
   // 任务 2.4）：在进入任何领域 handler 之前判定。允许列表由 `WOOHAA3_ALLOWED_ORIGINS` 给出；
   // 无 Origin 的非浏览器/服务端调用放行，同源（Host / x-forwarded-host）兜底，跨源写请求 403。
   const originGuard = createOriginGuard(parseAllowedOrigins(env));
-  const runtimeComponents = createRuntimeComponentsHandler({ allowedOrigins: parseAllowedOrigins(env) });
+  const runtimeComponents = createRuntimeComponentsHandler({
+    allowedOrigins: parseAllowedOrigins(env),
+    stateDir: env.WOOHAA3_AGENT_RUNTIME_DIR?.trim() || undefined,
+    socketPath: env.WOOHAA3_AGENT_RUNTIME_SOCKET?.trim() || undefined,
+    token: env.WOOHAA3_AGENT_RUNTIME_TOKEN?.trim() || undefined,
+    workspaceKey: env.WOOHAA3_AGENT_WORKSPACE_KEY?.trim() || undefined
+  });
   return {
     handle: async (req, res) => {
       const origin = originGuard(req);

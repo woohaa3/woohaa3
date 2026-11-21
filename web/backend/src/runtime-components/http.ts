@@ -16,6 +16,9 @@ export type RuntimeComponentsHandlerOptions = {
   cliPkgClient?: CliPkgClient;
   identityPath?: string;
   stateDir?: string;
+  socketPath?: string;
+  token?: string;
+  workspaceKey?: string;
 };
 
 function normalizeCliComponent(c: {
@@ -34,7 +37,16 @@ function normalizeCliComponent(c: {
   available?: boolean;
   installing?: boolean;
 }) {
-  const status = c.status === "uninstalled" ? "missing" : (c.stage || c.status || "missing");
+  const rawStatus = c.stage || c.status;
+  const status = rawStatus === "uninstalled"
+    ? (c.available ? "ready" : "missing")
+    : rawStatus
+      ? rawStatus
+      : c.installing
+        ? "preparing"
+        : (c.installed || c.available)
+          ? "ready"
+          : "missing";
   const source = c.source === "system" ? "local" : (c.source || "npm-registry");
   return {
     id: c.id,
@@ -70,7 +82,10 @@ export function createRuntimeComponentsHandler(options: RuntimeComponentsHandler
     if (!resolvedCliClient) {
       resolvedCliClient = createCliPkgClient({
         identityPath: options.identityPath,
-        stateDir: options.stateDir
+        stateDir: options.stateDir,
+        socketPath: options.socketPath,
+        token: options.token,
+        workspaceKey: options.workspaceKey
       });
     }
     return resolvedCliClient;

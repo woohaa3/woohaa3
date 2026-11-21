@@ -413,4 +413,33 @@ describe("end-to-end integration with real local UDS JSON-RPC server", () => {
     });
     expect(rpcCalls).toContainEqual({ method: "pkg.probeLocal", params: { id: "codex" } });
   });
+
+  it("normalizes woohaa3-cli boolean availability (without explicit status) to ready/preparing/missing", async () => {
+    const cliPkgClient = {
+      ...createMockCliClient(),
+      list: vi.fn(async () => ({
+        available: true,
+        components: [
+          { id: "codex", version: "codex-cli 0.170.0", source: "system", installed: false, available: true, installing: false, path: "/bin/codex" },
+          { id: "claude", version: "2.1.0", source: "managed", installed: true, available: true, installing: false, path: "/pkg/claude" },
+          { id: "dsh", version: "0.2.2", source: "npm-registry", installed: false, available: false, installing: true },
+          { id: "opencode", version: "", source: "npm-registry", installed: false, available: false, installing: false }
+        ]
+      }))
+    } as unknown as CliPkgClient;
+
+    const manager = {
+      inspect: vi.fn(),
+      list: vi.fn(async () => []),
+      policy: () => ({ installEnabled: true, sources: ["managed", "local"], registry: null })
+    };
+    const url = await serve(manager, [], { cliPkgClient });
+    const snapshot = await (await fetch(url)).json();
+    expect(snapshot.components).toEqual([
+      expect.objectContaining({ id: "codex", status: "ready", source: "local", path: "/bin/codex" }),
+      expect.objectContaining({ id: "claude", status: "ready", source: "managed", path: "/pkg/claude" }),
+      expect.objectContaining({ id: "dsh", status: "preparing" }),
+      expect.objectContaining({ id: "opencode", status: "missing" })
+    ]);
+  });
 });

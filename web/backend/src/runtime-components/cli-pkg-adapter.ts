@@ -179,6 +179,7 @@ export function readCliDaemonIdentity(source: {
 
   const stateDirs: string[] = [];
   if (source.stateDir) stateDirs.push(source.stateDir);
+  if (process.env.WOOHAA3_AGENT_RUNTIME_DIR) stateDirs.push(process.env.WOOHAA3_AGENT_RUNTIME_DIR);
   if (process.env.WOOHAA3_STATE_DIR) stateDirs.push(process.env.WOOHAA3_STATE_DIR);
   if (process.env.WOOHAA3_STATE) stateDirs.push(process.env.WOOHAA3_STATE);
   stateDirs.push(path.join(process.cwd(), ".woohaa3-state"));
