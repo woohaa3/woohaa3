@@ -92,9 +92,10 @@ describe("RunningHub 区域持久化", () => {
   it("损坏或旧版文档被忽略", async () => {
     const invalidRecords: ExtensionDocumentValue[] = [
       { region: "cn", keyFingerprint: runningHubKeyFingerprint("key-a"), detectedAt: 1 },
-      { schemaVersion: 2, region: "cn", keyFingerprint: runningHubKeyFingerprint("key-a"), detectedAt: 1 },
-      { schemaVersion: 1, region: "mars", keyFingerprint: runningHubKeyFingerprint("key-a"), detectedAt: 1 },
-      { schemaVersion: 1, region: "cn", keyFingerprint: "", detectedAt: 1 }
+      { schemaVersion: 1, region: "cn", keyFingerprint: runningHubKeyFingerprint("key-a"), detectedAt: 1 },
+      { schemaVersion: 3, region: "cn", keyFingerprint: runningHubKeyFingerprint("key-a"), detectedAt: 1 },
+      { schemaVersion: 2, region: "mars", keyFingerprint: runningHubKeyFingerprint("key-a"), detectedAt: 1 },
+      { schemaVersion: 2, region: "cn", keyFingerprint: "", detectedAt: 1 }
     ];
     for (const initial of invalidRecords) {
       const store = createRunningHubRegionStore({ documents: fakeDocuments({ initial }).store });

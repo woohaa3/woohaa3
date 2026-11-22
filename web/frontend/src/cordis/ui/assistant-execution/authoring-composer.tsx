@@ -1,10 +1,16 @@
 import { DirectorCharacterToolbar } from "../../plugins/task-execution/director-character-toolbar.js";
-import { agentDirectory } from "../../services/assistant-execution/directory.js";
+import { agentDirectory } from "../../services/agent-directory.js";
 import { AssistantConfiguration, ReasoningParameters } from "./configuration.js";
+import { decodeTerminalConnectionId } from "@woohaa3/contracts";
+import type { AgentCatalogToolId, AgentConnectionView } from "@woohaa3/contracts";
+import { submitNodeTerminalPrompt, agentTerminalDockStore, selectNodeTerminal } from "../../plugins/task-execution/agent-terminal-dock.js";
+import { dispatchOpenAgentTerminal } from "../../services/agent-terminals-client.js";
+import { formatCanvasSelectionForTerminal } from "../../plugins/task-execution/canvas-context-formatter.js";
+import { woohaa3CanvasStore, workingCanvasOf } from "../../services/canvas-state/index.js";
 import { roleIdForTarget } from "../../services/agent-role-bindings.js";
 import { AssistantTextInput } from "./text-input.js";
 /** 宿主统一的 3D 创作入口。草稿属于当前页面，会话事实仍由 Agent 服务持有。 */
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AssistantComposer } from "@woohaa3/ui/assistant";
 import {
   ASSISTANT_SETUP_HINT,
@@ -24,7 +30,10 @@ import { AuthoringMcpButton } from "../../plugins/task-execution/model-parameter
 import { Button, IconButton } from "@woohaa3/ui/primitives";
 import { SizeLockOptions } from "./size-lock-options.js";
 import { LocateIcon, SendIcon } from "@woohaa3/ui/icons";
-import { resolveAgentDetailAction } from "../../plugins/task-execution/execution-panel/agent-detail-action.js";
+import {
+  resolveAgentDetailAction,
+  resolveTerminalDetailAction,
+} from "../../plugins/task-execution/execution-panel/agent-detail-action.js";
 import type { AgentConversationSnapshotView } from "../../contract/agent-conversation.js";
 import type { AuthoringGenerationProps } from "../../contract/authoring.js";
 import { assistantInputController } from "../../services/assistant-execution/controller.js";
@@ -38,6 +47,73 @@ import "../../plugins/task-execution/execution-panel/execution-panel.css";
 import "../../plugins/task-execution/authoring-generate-panel.css";
 
 // 以页面 service 的生命周期隔离临时草稿，切到详情或设置后可恢复；不写浏览器持久存储。
+type TerminalPick = {
+  connectionId: string;
+  adapterId: string;
+  name: string;
+  ready: boolean;
+  reason?: string;
+  models?: AgentConnectionView["models"];
+  modelSelection: "tool-default" | "explicit";
+};
+
+function nodeTitleOf(
+  canvasId: string,
+  nodeId: string,
+  worldScope?: AuthoringGenerationProps["worldScope"],
+): string {
+  const canvas = workingCanvasOf(woohaa3CanvasStore.getState()) ?? woohaa3CanvasStore.getState().canvas;
+  if (canvas && canvas.id === canvasId) {
+    const data = canvas.nodeData?.[nodeId] as
+      | (Record<string, unknown> & { title?: string; sceneArea?: { name?: string; title?: string } })
+      | undefined;
+    const explicit = data?.title?.trim() || data?.sceneArea?.name?.trim() || data?.sceneArea?.title?.trim();
+    if (explicit) return explicit;
+    const nodeType = canvas.document?.nodes?.find((node) => node.id === nodeId)?.type;
+    switch (nodeType) {
+      case "scene-area": return "导演区";
+      case "world-camera": return "镜头";
+      case "text": return "文字";
+      case "image": return "图片";
+      case "video": return "视频";
+      case "audio": return "音频";
+      case "model3d":
+      case "composite-asset":
+        return "3D 模型";
+      default: break;
+    }
+  }
+  if (worldScope?.kind === "scene-area" || nodeId.startsWith("asset-scene-area-")) return "导演区";
+  if (worldScope?.kind === "world-camera") return "镜头";
+  return "";
+}
+
+function terminalInitialContext(input: {
+  canvasId: string;
+  nodeId: string;
+  nodeTitle: string;
+  mode: string;
+  roleId: string;
+  prompt: string;
+}): string {
+  const canvas = workingCanvasOf(woohaa3CanvasStore.getState()) ?? woohaa3CanvasStore.getState().canvas;
+  const linkedIds = canvas?.document.edges
+    ?.filter((edge) => edge.target === input.nodeId || edge.source === input.nodeId)
+    .flatMap((edge) => [edge.source, edge.target])
+    .filter((id) => id !== input.nodeId) ?? [];
+  const linked = formatCanvasSelectionForTerminal(canvas, linkedIds);
+  const self = formatCanvasSelectionForTerminal(canvas, [input.nodeId]);
+  return [
+    `目标画布: ${input.canvasId}`,
+    `目标节点: ${input.nodeId}${input.nodeTitle ? ` (${input.nodeTitle})` : ""}`,
+    `操作模式: ${input.mode}`,
+    `角色: ${input.roleId}`,
+    linked ? `连线参考素材:\n${linked}` : "连线参考素材: （无）",
+    self ? `节点摘要:\n${self}` : "",
+    `用户提示:\n${input.prompt}`,
+  ].filter(Boolean).join("\n");
+}
+
 const EMPTY_SNAPSHOT: AgentConversationSnapshotView = {
   active: null,
   detail: null,
@@ -102,28 +178,61 @@ export function AssistantAuthoringComposer(props: AuthoringGenerationProps) {
   const [openSelector, setOpenSelector] = useState<
     "assistant" | "model" | null
   >(null);
-  const busy = input.busy;
+  const [terminalPick, setTerminalPick] = useState<TerminalPick | null>(null);
+  const [terminalNotice, setTerminalNotice] = useState("");
+  const [terminalBusy, setTerminalBusy] = useState(false);
+  const busy = input.busy || terminalBusy;
   useEffect(() => {
     props.onDraftStateChange?.({ hasDraft: prompt.trim().length > 0, busy });
   }, [props.onDraftStateChange, controller, prompt, busy]);
   const notice = input.notice;
   const selection = props.sourceSelection;
   const connections = selection?.connections ?? [];
-  const sourceId = delivery
-    ? (deliveryInput?.adapterId ?? "")
-    : (selection?.selectedSourceId ?? "");
-  const connectionId = delivery
-    ? (deliveryInput?.connectionId ?? null)
-    : (selection?.selectedConnectionId ?? null);
-  const selectedConnection =
-    connections.find((entry) => entry.connectionId === connectionId) ?? null;
-  const toolDefault = selectedConnection?.modelSelection === "tool-default";
-  const modelKey = `${sourceId}:${connectionId ?? ""}`;
   const directory = service ? agentDirectory(service, service.getDataScopeId?.() ?? "page") : null;
   const directoryView = useSyncExternalStore(directory?.subscribe ?? noopSubscribe, directory?.getSnapshot ?? (() => null), directory?.getSnapshot ?? (() => null));
-  const catalog = { key: modelKey, models: directoryView?.catalogs[sourceId]?.models ?? [], loading: directoryView?.sourceStates[sourceId]?.status === "loading", error: directoryView?.sourceStates[sourceId]?.error };
   const preferenceScope = service?.getDataScopeId?.() ?? "page";
   const [preference] = useState(() => readAssistantPreference(preferenceScope));
+  const restoredTerminal = useMemo<TerminalPick | null>(() => {
+    if (terminalPick || delivery || !directoryView?.connections.length) return null;
+    const candidateId =
+      (preference?.connectionId && decodeTerminalConnectionId(preference.connectionId) ? preference.connectionId : null) ??
+      (selection?.selectedConnectionId && decodeTerminalConnectionId(selection.selectedConnectionId) ? selection.selectedConnectionId : null);
+    if (!candidateId) return null;
+    const matched = directoryView.connections.find((item) => item.connectionId === candidateId);
+    const decoded = matched ? decodeTerminalConnectionId(matched.connectionId) : null;
+    if (!matched || !decoded) return null;
+    return {
+      connectionId: matched.connectionId,
+      adapterId: matched.adapterId,
+      name: matched.name,
+      ready: matched.ready,
+      ...(matched.reason ? { reason: matched.reason } : {}),
+      models: matched.models,
+      modelSelection: decoded.kind === "provider" && matched.models.length > 0 ? "explicit" : "tool-default",
+    };
+  }, [terminalPick, delivery, directoryView?.connections, preference?.connectionId, selection?.selectedConnectionId]);
+  const activeTerminalPick = terminalPick ?? restoredTerminal;
+  const sourceId = delivery
+    ? (deliveryInput?.adapterId ?? "")
+    : (activeTerminalPick?.adapterId ?? selection?.selectedSourceId ?? "");
+  const connectionId = delivery
+    ? (deliveryInput?.connectionId ?? null)
+    : (activeTerminalPick?.connectionId ?? selection?.selectedConnectionId ?? null);
+  const selectedConnection =
+    activeTerminalPick && activeTerminalPick.connectionId === connectionId
+      ? {
+          connectionId: activeTerminalPick.connectionId,
+          label: activeTerminalPick.name,
+          ready: activeTerminalPick.ready,
+          reason: activeTerminalPick.reason ?? null,
+          models: activeTerminalPick.models,
+          modelSelection: activeTerminalPick.modelSelection,
+          textDelivery: { imageInput: true, maxImages: 8 },
+        }
+      : connections.find((entry) => entry.connectionId === connectionId) ?? null;
+  const toolDefault = selectedConnection?.modelSelection === "tool-default";
+  const modelKey = `${sourceId}:${connectionId ?? ""}`;
+  const catalog = { key: modelKey, models: directoryView?.catalogs[sourceId]?.models ?? [], loading: directoryView?.sourceStates[sourceId]?.status === "loading", error: directoryView?.sourceStates[sourceId]?.error };
   const [history, setHistory] = useState<{
     connectionId?: string;
     model?: string;
@@ -177,10 +286,12 @@ export function AssistantAuthoringComposer(props: AuthoringGenerationProps) {
         reasoningEffort,
       });
   };
-  const missingRequiredModel =
-    (props.mode === "text" ||
-      selectedConnection?.modelSelection === "explicit") &&
-    !model.trim();
+  const decodedTerminal = connectionId ? decodeTerminalConnectionId(connectionId) : null;
+  const missingRequiredModel = (
+    decodedTerminal
+      ? decodedTerminal.kind === "provider" && (selectedConnection?.models?.length ?? 0) > 0
+      : props.mode === "text" || selectedConnection?.modelSelection === "explicit"
+  ) && !model.trim();
   const snapshot = useSyncExternalStore(
     service?.subscribe ?? noopSubscribe,
     service?.getSnapshot ?? (() => EMPTY_SNAPSHOT),
@@ -221,8 +332,18 @@ export function AssistantAuthoringComposer(props: AuthoringGenerationProps) {
       active.conversationId === conversation?.conversationId)
       ? active
       : null;
+  const dockSnapshot = useSyncExternalStore(
+    agentTerminalDockStore.subscribe,
+    agentTerminalDockStore.getSnapshot,
+    agentTerminalDockStore.getSnapshot,
+  );
+  const nodeTerminal = selectNodeTerminal(dockSnapshot, props.canvasId, props.nodeId);
+  const terminalInProgress = Boolean(
+    nodeTerminal && (nodeTerminal.status?.state === "working" || nodeTerminal.status?.state === "blocked"),
+  );
   const inProgress = Boolean(
-    turn && ["queued", "running", "committing"].includes(turn.turn.status),
+    (turn && ["queued", "running", "committing"].includes(turn.turn.status)) ||
+    terminalInProgress,
   );
   // 失败是终态：停止后即可继续提交；不再保留独立的待核对锁定。
   const locked =
@@ -232,7 +353,7 @@ export function AssistantAuthoringComposer(props: AuthoringGenerationProps) {
     (props.mode !== "text" && Boolean(inProgress));
   const noConnection = !service || !connectionId || !selectedConnection;
   const emptyDirectory =
-    !connections.length && !selection?.loading && !selection?.error;
+    !connections.length && !directoryView?.connections.length && !selection?.loading && !selection?.error;
   useEffect(() => {
     if (locked || !service) setOpenSelector(null);
   }, [locked, service]);
@@ -335,6 +456,50 @@ export function AssistantAuthoringComposer(props: AuthoringGenerationProps) {
     )
       return;
     if (!conversation || !service || !connectionId) return;
+    if (decodedTerminal) {
+      const promptText = props.mode === "text" ? prompt : prompt.trim();
+      const nodeTitle = nodeTitleOf(props.canvasId, props.nodeId, props.worldScope);
+      const roleId = roleIdForTarget({ ...(props.mode ? { mode: props.mode } : {}), ...(props.worldScope ? { worldScope: props.worldScope } : {}) });
+      const toolId: AgentCatalogToolId = decodedTerminal.kind === "custom" ? "custom" : decodedTerminal.toolId;
+      setTerminalBusy(true);
+      try {
+        const result = await submitNodeTerminalPrompt({
+          canvasId: props.canvasId,
+          nodeId: props.nodeId,
+          nodeTitle,
+          ...(props.mode ? { mode: props.mode } : {}),
+          ...(props.worldScope ? { worldScope: props.worldScope } : {}),
+          ...(props.mode === "world" && props.worldScope?.kind === "scene-area"
+            ? { allowSceneAreaExpansion: input.draft.allowSceneAreaExpansion === true }
+            : {}),
+          toolId,
+          ...(decodedTerminal.kind === "custom" ? { customToolId: decodedTerminal.customToolId } : {}),
+          ...(decodedTerminal.kind === "provider" ? { serviceConnectionId: decodedTerminal.serviceConnectionId } : {}),
+          roleId,
+          ...(decodedTerminal.kind !== "provider" && model.trim() ? { model } : {}),
+          ...(decodedTerminal.kind === "provider" && model ? { model } : {}),
+          prompt: promptText,
+          assistantName: terminalPick?.name ?? selectedConnection?.label ?? toolId,
+          initialContext: terminalInitialContext({
+            canvasId: props.canvasId,
+            nodeId: props.nodeId,
+            nodeTitle,
+            mode: props.mode,
+            roleId,
+            prompt: promptText,
+          }),
+        });
+        if (result.ok) {
+          setPrompt("");
+          setTerminalNotice("");
+        } else {
+          setTerminalNotice(result.error);
+        }
+      } finally {
+        setTerminalBusy(false);
+      }
+      return;
+    }
     const entry = {
       action: "generate" as const,
       canvasId: props.canvasId,
@@ -370,7 +535,9 @@ export function AssistantAuthoringComposer(props: AuthoringGenerationProps) {
     );
   };
 
+  const terminalDetail = nodeTerminal ? resolveTerminalDetailAction(nodeTerminal.status) : null;
   const reason =
+    terminalNotice ||
     referenceError ||
     selection?.error ||
     selection?.blockedReason ||
@@ -465,6 +632,9 @@ export function AssistantAuthoringComposer(props: AuthoringGenerationProps) {
         assistant={service ? <AssistantConfiguration service={service} connectionId={connectionId ?? ""} model={model} purpose={props.mode ?? "world"}
           open={openSelector === "assistant"} onOpenChange={open => setOpenSelector(current => open ? "assistant" : current === "assistant" ? null : current)} disabled={locked || !!selection?.loading} onManage={props.onAuthorize}
           reasonFor={(c) => {
+            if (decodeTerminalConnectionId(c.connectionId)) {
+              return !c.ready ? c.reason || "助手尚未就绪" : undefined;
+            }
             const entry = connections.find(e => e.connectionId === c.connectionId);
             if (!entry) return "此连接不支持当前用途";
             return !entry.ready ? entry.reason || "助手尚未就绪" : undefined;
@@ -483,12 +653,44 @@ export function AssistantAuthoringComposer(props: AuthoringGenerationProps) {
                 reasoningEffort: nextOptions.includes(nextEffort as AgentReasoningEffort) ? (nextEffort as AgentReasoningEffort) : ""
               });
             }
+            const decoded = decodeTerminalConnectionId(c.connectionId);
+            if (decoded) {
+              setTerminalPick({
+                connectionId: c.connectionId,
+                adapterId: c.adapterId,
+                name: c.name,
+                ready: c.ready,
+                ...(c.reason ? { reason: c.reason } : {}),
+                models: c.models,
+                modelSelection: decoded.kind === "provider" && c.models.length > 0 ? "explicit" : "tool-default",
+              });
+              setTerminalNotice("");
+              selection?.onSelectConnection(c.connectionId);
+              return;
+            }
+            setTerminalPick(null);
             if (c.connectionId !== connectionId || selection?.selectedSourceId !== c.adapterId || (selectedConnection?.binding && (selectedConnection.binding.configRevision !== c.configRevision || selectedConnection.binding.credentialEpoch !== c.credentialEpoch))) selection?.onSelectConnection(c.connectionId);
           }} /> : null}
-        model={<ReasoningParameters value={effort} options={supportedEfforts} open={openSelector === "model"} onOpenChange={open => setOpenSelector(current => open ? "model" : current === "model" ? null : current)} disabled={locked || noConnection}
+        model={supportedEfforts.length === 0 ? null : <ReasoningParameters value={effort} options={supportedEfforts} open={openSelector === "model"} onOpenChange={open => setOpenSelector(current => open ? "model" : current === "model" ? null : current)} disabled={locked || noConnection}
           onChange={value => { setEfforts(current => ({ ...current, [effortKey]: value as AgentReasoningEffort | "" })); remember(model, value as AgentReasoningEffort | ""); }} />}
         detail={
           <>
+              {nodeTerminal && terminalDetail ? (
+                <Button
+                  size="sm"
+                  tone="ghost"
+                  className="authoring-generate__detail"
+                  data-testid="authoring-generate-detail"
+                  data-emphasis={terminalDetail.emphasis}
+                  title={terminalDetail.summary}
+                  onClick={() => {
+                    agentTerminalDockStore.addOrActivateSession(nodeTerminal);
+                    dispatchOpenAgentTerminal({ session: nodeTerminal });
+                  }}
+                >
+                  {terminalDetail.label}
+                </Button>
+              ) : null}
               {textRows.map((row, index) => (
                 <span key={row.requestId} className="authoring-generate__run">
                   <span>
@@ -561,7 +763,8 @@ export function AssistantAuthoringComposer(props: AuthoringGenerationProps) {
                   查询结果
                 </Button>
               ) : null}
-              {!textRows.length &&
+              {!nodeTerminal &&
+              !textRows.length &&
               detail &&
               detailConversation &&
               detailRequest ? (

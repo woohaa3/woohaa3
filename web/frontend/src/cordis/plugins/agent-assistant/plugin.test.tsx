@@ -63,8 +63,10 @@ it("按 demo 显示能力总览和五项侧栏，MCP 与模型提供商独立", 
 it("按真实来源分区，本地 Agent 不进入服务连接，账号邮箱保留", async () => {
   const f = await render([api, local, oauth]);
   await f.click("本地 Agent");
-  expect(f.el.querySelector('[data-ai-page="agents"] .agent-assistant__list')?.textContent).toContain("本地 Codex");
-  expect(f.el.querySelector('[data-ai-page="agents"] .agent-assistant__list')?.textContent).not.toContain("我的 API");
+  const agentsPage = f.el.querySelector('[data-ai-page="agents"]')!;
+  expect(agentsPage.textContent).toContain("1 个连接");
+  expect(agentsPage.textContent).not.toContain("我的 API");
+  expect(agentsPage.textContent).not.toContain("用于当前目标");
   await f.click("模型提供商");
   const list = f.el.querySelector('[data-ai-page="sources"] .agent-assistant__list')!;
   expect(list.textContent).toContain("我的 API");

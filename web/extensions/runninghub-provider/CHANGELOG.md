@@ -47,3 +47,7 @@
 ## 2.3.3
 
 - 2026-11-17 `2.3.3`（上一版 `2.3.2`）：fix(hosting): 跟随 exposer 契约移除 `validitySeconds` 声明
+
+## 2.3.4
+
+- 2026-11-22 `2.3.4`（上一版 `2.3.3`）：fix(local-agent,backend): speak JSON-RPC 2.0 to woohaa3-cli proc.ensure, settle both runId/requestId spatial leases, bump local-agent to 0.2.1

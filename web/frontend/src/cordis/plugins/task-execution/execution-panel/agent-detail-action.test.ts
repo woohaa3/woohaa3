@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { ConversationTurnStatus } from "@woohaa3/contracts";
-import { resolveAgentDetailAction } from "./agent-detail-action.js";
+import { resolveAgentDetailAction, resolveTerminalDetailAction } from "./agent-detail-action.js";
 
 describe("resolveAgentDetailAction", () => {
   it("尚无会话时返回 null（不制造空对话记录）", () => {
@@ -53,5 +53,35 @@ describe("resolveAgentDetailAction", () => {
       expect(action!.label.trim().length).toBeGreaterThan(0);
       expect(action!.summary.trim().length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("resolveTerminalDetailAction", () => {
+  it("将执行状态与过程面板入口合并为单一按钮，不暴露「终端」术语", () => {
+    expect(resolveTerminalDetailAction({ state: "working" })).toEqual({
+      label: "查看执行过程",
+      summary: "执行中",
+      emphasis: "strong"
+    });
+    expect(resolveTerminalDetailAction({ state: "blocked" })).toEqual({
+      label: "需确认 · 查看详情",
+      summary: "等待确认",
+      emphasis: "strong"
+    });
+    expect(resolveTerminalDetailAction({ state: "error" })).toEqual({
+      label: "查看原因与过程",
+      summary: "执行失败",
+      emphasis: "strong"
+    });
+    expect(resolveTerminalDetailAction({ state: "done" })).toEqual({
+      label: "查看过程与结果",
+      summary: "已完成",
+      emphasis: "strong"
+    });
+    expect(resolveTerminalDetailAction({ state: "idle" })).toEqual({
+      label: "查看过程与结果",
+      summary: "查看执行详情",
+      emphasis: "low"
+    });
   });
 });

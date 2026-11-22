@@ -57,17 +57,33 @@ export type WorldCameraUiSettings = {
 };
 
 export type WorldCameraAspectPreset = Readonly<{
-  id: "16:9" | "4:3" | "1:1" | "9:16";
+  id: string;
   label: string;
   width: number;
   height: number;
 }>;
 
+/**
+ * Output-ratio shortcuts: landscape, square, portrait, then the wider/extreme ratios
+ * shared with generation and shot cameras. The list stays only a shortcut set:
+ * `withWorldCameraAspectSize` keeps arbitrary positive integer sizes, so the custom
+ * entry covers ratios that are not listed here.
+ */
 export const WORLD_CAMERA_ASPECT_PRESETS: readonly WorldCameraAspectPreset[] = [
   { id: "16:9", label: "16:9", width: 16, height: 9 },
+  { id: "3:2", label: "3:2", width: 3, height: 2 },
   { id: "4:3", label: "4:3", width: 4, height: 3 },
+  { id: "5:4", label: "5:4", width: 5, height: 4 },
   { id: "1:1", label: "1:1", width: 1, height: 1 },
-  { id: "9:16", label: "9:16", width: 9, height: 16 }
+  { id: "4:5", label: "4:5", width: 4, height: 5 },
+  { id: "3:4", label: "3:4", width: 3, height: 4 },
+  { id: "2:3", label: "2:3", width: 2, height: 3 },
+  { id: "9:16", label: "9:16", width: 9, height: 16 },
+  { id: "21:9", label: "21:9", width: 21, height: 9 },
+  { id: "4:1", label: "4:1", width: 4, height: 1 },
+  { id: "8:1", label: "8:1", width: 8, height: 1 },
+  { id: "1:4", label: "1:4", width: 1, height: 4 },
+  { id: "1:8", label: "1:8", width: 1, height: 8 }
 ];
 
 export type WorldCameraBindingTarget =
@@ -341,6 +357,22 @@ export function withWorldCameraAspect(
   const preset = WORLD_CAMERA_ASPECT_PRESETS.find((candidate) => candidate.id === presetId);
   if (!preset) return settings;
   return { ...settings, aspect: { width: preset.width, height: preset.height } };
+}
+
+/**
+ * Arbitrary output size; the codec only requires finite positive numbers, and the UI
+ * keeps whole pixels so the ratio stays readable. Invalid input leaves the draft as-is.
+ */
+export function withWorldCameraAspectSize(
+  settings: WorldCameraUiSettings,
+  width: number,
+  height: number
+): WorldCameraUiSettings {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return settings;
+  const nextWidth = Math.max(1, Math.round(width));
+  const nextHeight = Math.max(1, Math.round(height));
+  if (nextWidth === settings.aspect.width && nextHeight === settings.aspect.height) return settings;
+  return { ...settings, aspect: { width: nextWidth, height: nextHeight } };
 }
 
 export function withWorldCameraCaptureMode(

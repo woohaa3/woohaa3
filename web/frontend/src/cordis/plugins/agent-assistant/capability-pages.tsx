@@ -1,8 +1,9 @@
 import { useState } from "react";
-import type { AgentConnectionView, ServiceConnectionView, TemporaryHostingRouteView } from "@woohaa3/contracts";
+import type { AgentConnectionView, AgentTerminalCatalogSnapshot, ServiceConnectionView, TemporaryHostingRouteView } from "@woohaa3/contracts";
 import { Button, SettingsFeedback, Tooltip } from "@woohaa3/ui";
 import { AgentIcon, BackIcon, BoxIcon, ChevronRightIcon, CloudIcon, ImageIcon, LinkIcon, MusicIcon, PlusIcon, StarIcon, VideoIcon } from "@woohaa3/ui/icons";
 import type { BackendSettingsStore } from "../settings/backend-settings-store.js";
+import { AgentHubView } from "./agent-hub-view.js";
 import { HostingProviderList } from "./hosting-provider-list.js";
 import type { McpPanelSnapshot } from "./mcp-connection-panel.js";
 import { capabilitySuppliers, type ActiveCapability, type CapabilityKind, type CapabilitySupplier } from "./capability-directory.js";
@@ -23,13 +24,18 @@ function hostingCount(route: TemporaryHostingRouteView | null): string {
   return `已配置 ${providers.size} 个提供商`;
 }
 
-export function CapabilityOverview({ local, remote, sources, loading, connectionError, sourceLoading, sourceError, mcp, contextual, onNavigate, onAdd, onOpenSource, onUse, onRetry, temporaryHosting, settingsLoading, settingsError, onRetrySettings, onOpenHostingOwner, onConfigureHosting, hostingSettingsStore }: {
+export function CapabilityOverview({ local, remote, sources, loading, connectionError, sourceLoading, sourceError, mcp, contextual, onNavigate, onAdd, onOpenSource, onUse, onRetry, temporaryHosting, settingsLoading, settingsError, onRetrySettings, onOpenHostingOwner, onConfigureHosting, hostingSettingsStore, catalog, onCatalogChange, onRefreshCatalog, onConfigurationSaved, onProviderSaved }: {
   local: AgentConnectionView[]; remote: AgentConnectionView[]; sources: ServiceConnectionView[]; loading: boolean; connectionError: string | null; sourceLoading: boolean;
   sourceError: string | null; mcp: McpPanelSnapshot | null; contextual: boolean; onNavigate: (page: CapabilityPage) => void;
   onAdd: (capability?: ActiveCapability) => void; onOpenSource: (id: string) => void; onUse: (connectionId: string) => void; onRetry: () => void;
   temporaryHosting: TemporaryHostingRouteView | null; settingsLoading: boolean; settingsError: string | null;
   onRetrySettings: () => void; onOpenHostingOwner: (ownerExtensionId: string) => void;
   onConfigureHosting: () => void; hostingSettingsStore?: BackendSettingsStore;
+  catalog?: AgentTerminalCatalogSnapshot | null;
+  onCatalogChange?: (snapshot: AgentTerminalCatalogSnapshot) => void;
+  onRefreshCatalog?: () => Promise<AgentTerminalCatalogSnapshot | null>;
+  onConfigurationSaved?: () => void;
+  onProviderSaved?: () => void;
 }) {
   const [selected, select] = useState<CapabilityKind | null>(null);
   const capability = capabilities.find(item => item.id === selected);
@@ -38,8 +44,16 @@ export function CapabilityOverview({ local, remote, sources, loading, connection
   const pending = (kind: CapabilityKind) => kind === "hosting" ? settingsLoading : sourceLoading || kind === "agent" && loading;
   const failed = (kind: CapabilityKind) => kind === "hosting" ? settingsError : sourceError || kind === "agent" && connectionError;
   const open = (supplier: CapabilitySupplier) => supplier.local ? onNavigate("agents") : onOpenSource(supplier.sourceId ?? supplier.connectionId!);
+  const catalogLocalCount = catalog
+    ? catalog.tools.filter(tool => tool.binarySource !== "none" && tool.enabled !== false).length +
+      catalog.customTools.filter(tool => tool.enabled !== false).length
+    : 0;
+  const catalogProviderCount = catalog ? catalog.providerRecommendations.filter(rec => rec.credentialConfigured).length : 0;
   const counts = (kind: ActiveCapability, rows: CapabilitySupplier[]) => kind === "agent"
-    ? { local: rows.filter(row => row.local && row.configured).length, suppliers: rows.filter(row => !row.local && row.configured).length }
+    ? {
+        local: Math.max(rows.filter(row => row.local && row.configured).length, catalogLocalCount),
+        suppliers: Math.max(rows.filter(row => !row.local && row.configured).length, catalogProviderCount),
+      }
     : { local: 0, suppliers: rows.filter(row => row.configured).length };
   const status = (kind: CapabilityKind, rows: CapabilitySupplier[]) => {
     if (pending(kind)) return "读取中…";
@@ -54,10 +68,21 @@ export function CapabilityOverview({ local, remote, sources, loading, connection
 
   if (capability) {
     const rows = placeholder || capability.id === "hosting" ? [] : suppliers(capability.id as ActiveCapability);
+    const showAgentHub = capability.id === "agent" && catalog != null;
     return <div data-capability-detail={capability.id}>
       <nav className="agent-assistant__capability-breadcrumb"><Button size="sm" tone="ghost" icon={<BackIcon size={14} />} onClick={() => select(null)}>能力总览</Button><span>/</span><span>{capability.label}</span></nav>
-      <div className="agent-assistant__page-heading"><h2>{capability.label}</h2>{!placeholder ? capability.id === "hosting" ? <div className="agent-assistant__actions"><Button size="sm" tone="ghost" onClick={onRetrySettings}>刷新状态</Button><Button tone="primary" onClick={onConfigureHosting}>配置</Button></div> : <Button tone="primary" onClick={() => onAdd(capability.id as ActiveCapability)}>添加提供商</Button> : null}</div>
-      {placeholder ? <div className="agent-assistant__capability-placeholder"><capability.icon size={36} /><h3>暂未接入</h3><p>这里将集中展示提供 3D 生成能力的提供商。</p></div> : capability.id === "hosting" ? <>
+      <div className="agent-assistant__page-heading"><h2>{capability.label}</h2>{!placeholder && !showAgentHub ? capability.id === "hosting" ? <div className="agent-assistant__actions"><Button size="sm" tone="ghost" onClick={onRetrySettings}>刷新状态</Button><Button tone="primary" onClick={onConfigureHosting}>配置</Button></div> : <Button tone="primary" onClick={() => onAdd(capability.id as ActiveCapability)}>添加提供商</Button> : null}</div>
+      {placeholder ? <div className="agent-assistant__capability-placeholder"><capability.icon size={36} /><h3>暂未接入</h3><p>这里将集中展示提供 3D 生成能力的提供商。</p></div> : showAgentHub ? (
+        <AgentHubView
+          catalog={catalog}
+          onCatalogChange={onCatalogChange}
+          onRefreshCatalog={onRefreshCatalog}
+          onConfigureProvider={onOpenSource}
+          onOpenMoreProviders={() => onAdd("agent")}
+          onConfigurationSaved={onConfigurationSaved}
+          onProviderSaved={onProviderSaved}
+        />
+      ) : capability.id === "hosting" ? <>
         <p className="agent-assistant__capability-summary">{capability.description} · {status("hosting", [])}</p>
         {settingsError ? <SettingsFeedback tone="danger">{settingsError} <Button size="sm" onClick={onRetrySettings}>重试</Button></SettingsFeedback>
           : hostingUnavailable ? <SettingsFeedback tone="warning">{hostingUnavailable} <Button size="sm" tone="ghost" onClick={onRetrySettings}>重新读取</Button></SettingsFeedback>

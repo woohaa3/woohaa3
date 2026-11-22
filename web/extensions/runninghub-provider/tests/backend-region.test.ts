@@ -65,8 +65,8 @@ function fakeContext(documents?: ExtensionDocumentStore) {
   };
 }
 
-function memoryDocuments(): ExtensionDocumentStore {
-  let value: ExtensionDocumentValue | undefined;
+function memoryDocuments(initial?: ExtensionDocumentValue): ExtensionDocumentStore {
+  let value: ExtensionDocumentValue | undefined = initial;
   return {
     owner: () => "runninghub-provider",
     async get<T extends ExtensionDocumentValue = ExtensionDocumentValue>(key: string): Promise<ExtensionDocumentRead<T>> {
@@ -227,5 +227,65 @@ describe("RunningHub 插件按区域接线", () => {
     });
 
     expect(RUNNINGHUB_CONFIG.fields.apiKey).toMatchObject({ secret: true });
+  });
+
+  it("从国内站 Key 切换到国际站 Key 时重置区域与媒体清单并更新文字端点", async () => {
+    const documents = memoryDocuments();
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const auth = new Headers(init?.headers).get("authorization") ?? "";
+      const key = auth.replace(/^Bearer\s+/i, "");
+      if (url.endsWith("/media/upload/binary") && await isRegionProbe(init?.body)) {
+        if (key === "cn-key") return uploadProbeResponse(url);
+        if (key === "ai-key") return json({ code: 1, msg: "file is required" });
+      }
+      if (url.endsWith("/uc/openapi/accountStatus")) {
+        return json({ code: 0, data: { currency: key === "ai-key" ? "USD" : "CNY", apiType: "SHARED" } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }) as typeof globalThis.fetch;
+
+    const first = fakeContext(documents);
+    await createRunningHubProviderPlugin({ fetchImpl }).apply(first.ctx, { apiKey: "cn-key" } as never);
+    const cnModelIds = first.registered[0]!.models.map((model) => model.providerModelId);
+    expect(first.registered[0]!.serviceConnectionFactory?.endpoints?.["chat-completions"]).toBe("https://llm.runninghub.cn/v1");
+    expect(cnModelIds).not.toContain("api/rhart-image-n-pro");
+
+    const second = fakeContext(documents);
+    await createRunningHubProviderPlugin({ fetchImpl }).apply(second.ctx, { apiKey: "ai-key" } as never);
+    const aiModelIds = second.registered[0]!.models.map((model) => model.providerModelId);
+    expect(second.registered[0]!.serviceConnectionFactory?.endpoints?.["chat-completions"]).toBe("https://llm.runninghub.ai/v1");
+    expect(aiModelIds).toContain("api/rhart-image-n-pro");
+
+    const stored = await documents.get<{ schemaVersion: number; region: string }>("account/region");
+    expect(stored).toMatchObject({ found: true, document: { value: { schemaVersion: 2, region: "ai" } } });
+  });
+
+  it("旧版 schemaVersion=1 的误锁区域文档在激活时被忽略并纠偏为国际站", async () => {
+    const { runningHubKeyFingerprint } = await import("../src/backend/region-store.js");
+    const documents = memoryDocuments({
+      schemaVersion: 1,
+      region: "cn",
+      keyFingerprint: runningHubKeyFingerprint("ai-key"),
+      detectedAt: 100
+    });
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/media/upload/binary") && await isRegionProbe(init?.body)) {
+        return url.includes("www.runninghub.cn") ? json({ code: 1, msg: "file is required" }) : Promise.reject(new Error("timeout"));
+      }
+      if (url.endsWith("/uc/openapi/accountStatus")) {
+        return json({ code: 0, data: { currency: "USD", apiType: "SHARED" } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }) as typeof globalThis.fetch;
+
+    const { ctx, registered } = fakeContext(documents);
+    await createRunningHubProviderPlugin({ fetchImpl }).apply(ctx, { apiKey: "ai-key" } as never);
+    expect(registered[0]!.serviceConnectionFactory?.endpoints?.["chat-completions"]).toBe("https://llm.runninghub.ai/v1");
+    expect(registered[0]!.models.map((model) => model.providerModelId)).toContain("api/rhart-image-n-pro");
+
+    const healed = await documents.get<{ schemaVersion: number; region: string }>("account/region");
+    expect(healed).toMatchObject({ found: true, document: { value: { schemaVersion: 2, region: "ai" } } });
   });
 });

@@ -17,6 +17,7 @@ import {
   type CanvasUpstreamProvider
 } from "@woohaa3/contracts";
 import { createCanvasService, createWorldAuthoringAuthority } from "@woohaa3/canvas-service";
+import { isTerminalWorkStopped } from "../../agent-terminals/lease-stop-registry.js";
 import type { CanvasMediaAssetSyncPort } from "@woohaa3/canvas-service";
 import { createCanvasMediaBackfill } from "./canvas-media-backfill.js";
 import { createCanvasStorageOwnership, resolveCanvasOwnershipPath } from "./canvas-storage-ownership.js";
@@ -209,6 +210,16 @@ export const canvasPlugin: HostPlugin<{
     const worldAuthority = createWorldAuthoringAuthority({
       media: mediaClient,
       verifyStopped: (identity, evidence) => {
+        if (identity.runId.startsWith("agent-terminal:")) {
+          if (!evidence || typeof evidence !== "object") return false;
+          const value = evidence as { kind?: unknown; workId?: unknown; canvasId?: unknown };
+          return (
+            value.kind === "agent-terminal-stopped"
+            && value.workId === identity.runId
+            && value.canvasId === identity.canvasId
+            && isTerminalWorkStopped(identity.runId)
+          );
+        }
         const application = ctx.get("application")?.service;
         if (!application || !evidence || typeof evidence !== "object") return false;
         const value = evidence as { owner?: unknown; requestId?: unknown };

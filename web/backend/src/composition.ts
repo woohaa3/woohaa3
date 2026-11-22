@@ -40,6 +40,7 @@ import { loadExtensionLayer } from "./host/extensions/loader.js";
 import { ROUTE_ORDER } from "./host/order.js";
 import { parseAllowedOrigins } from "./composition/config.js";
 import { createOriginGuard } from "./http/origin-guard.js";
+import { mountAgentTerminals } from "./agent-terminals/mount.js";
 import type { RuntimeStorageProvider } from "./extensions/slot-contract.js";
 import { loadExtensionHostFromEnv } from "./extensions/host-boot.js";
 import { slotImplementationSource } from "./extensions/bootstrap.js";
@@ -321,6 +322,19 @@ export async function createBackendService(options: BackendServiceOptions = {}):
   // 任务 2.4）：在进入任何领域 handler 之前判定。允许列表由 `WOOHAA3_ALLOWED_ORIGINS` 给出；
   // 无 Origin 的非浏览器/服务端调用放行，同源（Host / x-forwarded-host）兜底，跨源写请求 403。
   const originGuard = createOriginGuard(parseAllowedOrigins(env));
+  mountAgentTerminals({
+    gateway,
+    env,
+    basePath,
+    originGuard,
+    access: service("access"),
+    registry: service("application").service.serviceConnections(),
+    agentRoles: service("application").agentRoles,
+    toolCatalog: () => service("mcp").toolCatalog(),
+    toolGrants: service("toolGrants"),
+    canvas: service("canvas"),
+    canvasWorkspaces: service("application").service.canvasAgentWorkspaces()
+  });
   const runtimeComponents = createRuntimeComponentsHandler({
     allowedOrigins: parseAllowedOrigins(env),
     stateDir: env.WOOHAA3_AGENT_RUNTIME_DIR?.trim() || undefined,

@@ -27,6 +27,7 @@ type GrantRow = {
   tools_json: string;
   camera_id: string | null;
   group_scope_json: string | null;
+  world_json: string | null;
   credential_epoch: number | null;
   created_at: string;
   revoked_at: string | null;
@@ -41,6 +42,7 @@ function decode(row: GrantRow): PersistedToolGrant | null {
     const nodeIds = stringArray(JSON.parse(row.node_ids_json));
     const tools = stringArray(JSON.parse(row.tools_json));
     const groupScope = row.group_scope_json ? JSON.parse(row.group_scope_json) as ApplicationToolGrant["groupScope"] : undefined;
+    const world = row.world_json ? JSON.parse(row.world_json) as ApplicationToolGrant["world"] : undefined;
     return {
       subject: row.subject,
       revokedAt: row.revoked_at,
@@ -52,6 +54,7 @@ function decode(row: GrantRow): PersistedToolGrant | null {
         workId: row.work_id,
         ...(row.camera_id ? { cameraId: row.camera_id } : {}),
         ...(groupScope ? { groupScope } : {}),
+        ...(world ? { world } : {}),
         ...(row.credential_epoch !== null ? { credentialEpoch: row.credential_epoch } : {})
       }
     };
@@ -86,12 +89,17 @@ export class SqliteToolGrantStore implements ToolGrantStore {
         tools_json TEXT NOT NULL,
         camera_id TEXT,
         group_scope_json TEXT,
+        world_json TEXT,
         credential_epoch INTEGER,
         created_at TEXT NOT NULL,
         revoked_at TEXT
       );
       CREATE INDEX IF NOT EXISTS tool_grants_work ON tool_grants(work_id, subject);
     `);
+    const columns = this.db.prepare("PRAGMA table_info(tool_grants)").all() as Array<{ name: string }>;
+    if (!columns.some((col) => col.name === "world_json")) {
+      this.db.exec("ALTER TABLE tool_grants ADD COLUMN world_json TEXT;");
+    }
   }
 
   load(): PersistedToolGrant[] {
@@ -102,8 +110,8 @@ export class SqliteToolGrantStore implements ToolGrantStore {
   put(grant: ApplicationToolGrant, subject: string): void {
     this.db.prepare(`
       INSERT INTO tool_grants
-        (token, subject, work_id, canvas_ids_json, node_ids_json, tools_json, camera_id, group_scope_json, credential_epoch, created_at, revoked_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+        (token, subject, work_id, canvas_ids_json, node_ids_json, tools_json, camera_id, group_scope_json, world_json, credential_epoch, created_at, revoked_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
       ON CONFLICT(token) DO UPDATE SET
         subject = excluded.subject,
         work_id = excluded.work_id,
@@ -112,6 +120,7 @@ export class SqliteToolGrantStore implements ToolGrantStore {
         tools_json = excluded.tools_json,
         camera_id = excluded.camera_id,
         group_scope_json = excluded.group_scope_json,
+        world_json = excluded.world_json,
         credential_epoch = excluded.credential_epoch,
         revoked_at = NULL`)
       .run(
@@ -123,6 +132,7 @@ export class SqliteToolGrantStore implements ToolGrantStore {
         JSON.stringify([...grant.tools]),
         grant.cameraId ?? null,
         grant.groupScope ? JSON.stringify(grant.groupScope) : null,
+        grant.world ? JSON.stringify(grant.world) : null,
         grant.credentialEpoch ?? null,
         new Date().toISOString()
       );

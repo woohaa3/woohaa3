@@ -127,8 +127,55 @@ export const PKG_RPC_METHODS = [
   "pkg.cancel",
   "pkg.verify",
   "pkg.remove",
-  "pkg.probeLocal"
+  "pkg.probeLocal",
+  "pkg.catalogProbe"
 ] as const;
+
+/** `terminal-v1` 方法。参数与结果均使用 camelCase，与 daemon serde 对齐。 */
+export const TERMINAL_RPC_METHODS = [
+  "terminal.create",
+  "terminal.list",
+  "terminal.get",
+  "terminal.poll",
+  "terminal.input",
+  "terminal.resize",
+  "terminal.interrupt",
+  "terminal.kill",
+  "terminal.sendContext"
+] as const;
+
+export type TerminalRpcMethod = (typeof TERMINAL_RPC_METHODS)[number];
+
+export type TerminalCreateParams = {
+  toolId: string;
+  title?: string;
+  cwd?: string;
+  cols?: number;
+  rows?: number;
+  command?: readonly string[];
+  canvasId?: string;
+  nodeId?: string;
+  serviceConnectionId?: string;
+  model?: string;
+  initialPrompt?: string;
+  submitInitialPrompt?: boolean;
+  mcp?: { name: string; url: string; bearerToken?: string };
+  providerInjection?: {
+    serviceConnectionId?: string;
+    wireApi?: string;
+    baseUrl?: string;
+    apiKey?: string;
+    model?: string;
+  };
+  enableOsc7501Hook?: boolean;
+};
+
+export type TerminalPollParams = {
+  sessionId: string;
+  cursor?: number;
+  includeFirstPaint?: boolean;
+  waitMs?: number;
+};
 
 export type PkgRpcMethod = (typeof PKG_RPC_METHODS)[number];
 
@@ -217,6 +264,16 @@ export type UnifiedExecutorClient = {
   shutdown(): Promise<{ shuttingDown?: true; ok?: boolean }>;
   workspaceRpc<T = unknown>(method: WorkspaceRpcMethod | string, params?: unknown): Promise<T>;
   pkgRpc<T = unknown>(method: PkgRpcMethod | string, params?: unknown): Promise<T>;
+  terminalCreate(params: TerminalCreateParams): Promise<Record<string, unknown>>;
+  terminalList(params?: { includeFinished?: boolean }): Promise<{ sessions: Record<string, unknown>[] }>;
+  terminalGet(params: { sessionId: string; screenLines?: number }): Promise<Record<string, unknown>>;
+  terminalPoll(params: TerminalPollParams): Promise<Record<string, unknown>>;
+  terminalInput(params: { sessionId: string; dataBase64?: string; text?: string }): Promise<{ ok: true }>;
+  terminalResize(params: { sessionId: string; cols: number; rows: number }): Promise<Record<string, unknown>>;
+  terminalInterrupt(params: { sessionId: string }): Promise<Record<string, unknown>>;
+  terminalKill(params: { sessionId: string }): Promise<Record<string, unknown>>;
+  terminalSendContext(params: { sessionId: string; text: string; submit?: boolean }): Promise<{ ok: true }>;
+  pkgCatalogProbe(params?: Record<string, unknown>): Promise<Record<string, unknown>>;
 };
 
 export type UnifiedExecutorClientOptions = CliExecutorClientOptions & {

@@ -4,7 +4,7 @@
   "site": {
     "name": "本地 agent",
     "description": "连接运行本应用的电脑上的本地 ChatGPT / 本地 OpenCode / 本地 CodeBuddy。",
-    "version": "0.2.1",
+    "version": "0.2.2",
     "configSchema": {
       "schemaId": "local-agent-config",
       "schemaVersion": 1
@@ -35,5 +35,5 @@
       ]
     }
   ],
-  "version": "0.2.1"
+  "version": "0.2.2"
 }

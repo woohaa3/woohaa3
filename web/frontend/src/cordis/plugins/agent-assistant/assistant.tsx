@@ -1,16 +1,18 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
-import type { AgentConnectionView, ServiceConnectionView } from "@woohaa3/contracts";
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import type { AgentConnectionView, AgentTerminalCatalogSnapshot, ProviderTerminalRecommendation, ServiceConnectionView } from "@woohaa3/contracts";
 import { randomId } from "@woohaa3/contracts";
 import { useSlot } from "../../host.js";
 import { ContributionBoundary as Guard } from "../../contribution-boundary.js";
 import { useOptionalService } from "../../react.js";
 import { Button, IconButton, SettingsFeedback, ServiceLogo } from "@woohaa3/ui";
-import { BackIcon, CloseIcon } from "@woohaa3/ui/icons";
+import { BackIcon, CloseIcon, SparklesIcon } from "@woohaa3/ui/icons";
 import type { BackendSettingsStore } from "../settings/backend-settings-store.js";
 import { UiPortalScope } from "@woohaa3/ui/primitives";
 import { McpConnectionPanel, type McpPanelSnapshot } from "./mcp-connection-panel.js";
 import type { AgentConversationService } from "../../contract/agent-conversation.js";
+import { fetchAgentCatalog } from "../../services/agent-terminals-client.js";
 import { providerConfigGroups } from "../settings/plugin-groups.js";
+import { AgentHubView } from "./agent-hub-view.js";
 import { HostingOwnerConfiguration, HostingSourceConfiguration } from "./hosting-configuration.js";
 import { PluginIconMark } from "../settings/plugin-icons.js";
 import { CapabilityOverview, type CapabilityPage } from "./capability-pages.js";
@@ -21,7 +23,6 @@ import { AgentAssistantShell } from "./dialog-shell.js";
 type Page = "connections" | "add" | "configuration";
 type Payload = { canvasId?: string; nodeId?: string; kind?: string; page?: "add"; connectionId?: string; section?: "generation-history" | "diagnostics" };
 const kinds = [
-  { id: "installed", setupOrder: 10, label: "我有本地 agent", title: "连接本地 agent", services: [{ id: "chatgpt", name: "本地 ChatGPT" }, { id: "opencode", name: "本地 OpenCode" }, { id: "codebuddy", name: "本地 CodeBuddy" }], detail: "使用运行本应用的电脑上已安装的 agent。" },
   { id: "login", setupOrder: 40, label: "我有 ChatGPT 账号", title: "连接 ChatGPT", services: [{ id: "chatgpt", name: "ChatGPT" }], detail: "使用已有的 ChatGPT 账号登录并授权。" },
   { id: "api-key", setupOrder: 10, label: "我有 API Key", title: "连接自定义兼容服务", services: [], detail: "填写兼容服务的协议、地址和 API Key。" },
 ] as const;
@@ -54,11 +55,40 @@ export function AgentAssistant({ service, payload, onClose, settingsStore, onCon
   const [error, setError] = useState<string | null>(null);
   const [revision, refresh] = useState(0);
   const [mcp, setMcp] = useState<McpPanelSnapshot | null>(null);
+  const [catalog, setCatalog] = useState<AgentTerminalCatalogSnapshot | null>(null);
+  const [llmGuide, setLlmGuide] = useState<ProviderTerminalRecommendation | null>(null);
+  const knownLlmProviderIds = useRef<Set<string> | null>(null);
+  const pageRef = useRef<CapabilityPage>(initialPage);
+  pageRef.current = page;
   const directoryState = useServiceDirectory(service, revision);
+  const refreshCatalog = useCallback(async (detectNewProvider = false): Promise<AgentTerminalCatalogSnapshot | null> => {
+    const result = await fetchAgentCatalog();
+    if (!result.ok) return null;
+    const next = result.value;
+    setCatalog(next);
+    const configuredRecs = next.providerRecommendations.filter(rec => rec.credentialConfigured);
+    const nextIds = new Set(configuredRecs.map(rec => rec.serviceConnectionId));
+    if (knownLlmProviderIds.current === null) {
+      knownLlmProviderIds.current = nextIds;
+    } else if (detectNewProvider) {
+      const added = configuredRecs.find(rec => !knownLlmProviderIds.current!.has(rec.serviceConnectionId));
+      knownLlmProviderIds.current = nextIds;
+      if (added && pageRef.current !== "agents") {
+        setLlmGuide(added);
+      }
+    } else {
+      knownLlmProviderIds.current = nextIds;
+    }
+    return next;
+  }, []);
+  useEffect(() => {
+    void refreshCatalog(false);
+  }, [refreshCatalog]);
   const navigate = (next: CapabilityPage) => {
     userNavigated.current = true;
     setHostingConfiguration(null);
     setPage(next);
+    if (next === "agents") setLlmGuide(null);
     if (next === "overview") resetOverview(value => value + 1);
     if (next === "generation-history") setHistoryVisited(true);
     if (next === "sources") setServicesVisited(true);
@@ -88,7 +118,7 @@ export function AgentAssistant({ service, payload, onClose, settingsStore, onCon
     if (connection) navigate(isLocalConnection(connection) ? "agents" : "sources");
     else if (directoryState.directory?.connections.some(source => source.serviceConnectionId === payload.connectionId || source.bindings.some(binding => binding.consumerId === payload.connectionId))) navigate("sources");
   }, [payload, connections, directoryState.directory]);
-  const saved = () => { onConfigurationSaved?.(); refresh(value => value + 1); };
+  const saved = () => { onConfigurationSaved?.(); refresh(value => value + 1); void refreshCatalog(true); };
   const choose = (connection: AgentConnectionView) => {
     if (!connection.ready) return;
     globalThis.dispatchEvent(new CustomEvent("woohaa3-agent-assistant-selection", { detail: { canvasId: payload.canvasId, nodeId: payload.nodeId, connectionId: connection.connectionId } }));
@@ -108,9 +138,13 @@ export function AgentAssistant({ service, payload, onClose, settingsStore, onCon
   const sources = directoryState.directory?.connections ?? [];
   const localContribution = contributions.find(entry => entry.kind === "installed");
   const LocalConfiguration = localContribution?.render;
+  const catalogLocalReadyCount = catalog
+    ? catalog.tools.filter(tool => tool.binarySource !== "none" && tool.enabled !== false).length +
+      catalog.customTools.filter(tool => tool.enabled !== false).length
+    : localConnections.length;
   const navigation: { id: CapabilityPage; label: string; count?: number }[] = [
     { id: "overview", label: "能力总览" },
-    { id: "agents", label: "本地 Agent", count: localConnections.length },
+    { id: "agents", label: "本地 Agent", count: catalogLocalReadyCount },
     { id: "sources", label: "模型提供商", count: directoryState.directory ? sources.length : sourceConnections.length },
     { id: "mcp", label: "MCP 服务", count: mcp?.configured },
     { id: "generation-history", label: "生成历史" },
@@ -118,6 +152,16 @@ export function AgentAssistant({ service, payload, onClose, settingsStore, onCon
   return <AgentAssistantShell onClose={onClose}>
         <nav className="agent-assistant__sidebar">{navigation.map(item => <button key={item.id} type="button" data-page={item.id} data-state={page === item.id ? "active" : "inactive"} onClick={() => navigate(item.id)}><span>{item.label}</span>{item.count !== undefined ? <small>{item.count}</small> : null}</button>)}</nav>
         <div className="agent-assistant__content">
+          {llmGuide ? (
+            <div className="agent-assistant__llm-guide" data-agent-llm-guide="true">
+              <SparklesIcon size={16} />
+              <span>已注册可用对话模型，可在节点助手中直接选用</span>
+              <div className="agent-assistant__llm-guide-actions">
+                <Button size="sm" tone="primary" onClick={() => { setLlmGuide(null); navigate("agents"); }}>查看配置</Button>
+                <IconButton size="sm" tone="ghost" label="关闭提示" onClick={() => setLlmGuide(null)}><CloseIcon size={14} /></IconButton>
+              </div>
+            </div>
+          ) : null}
           <section hidden={page !== "overview"} className="agent-assistant__page" data-ai-page="overview">
             {error ? <SettingsFeedback tone="danger">{error} <Button size="sm" onClick={() => refresh(value => value + 1)}>重试</Button></SettingsFeedback> : null}
             <CapabilityOverview key={overviewRevision} local={localConnections} remote={sourceConnections} sources={sources} loading={loading} connectionError={error} sourceLoading={directoryState.loading} sourceError={directoryState.error} mcp={mcp} contextual={Boolean(payload.canvasId && payload.nodeId)} onNavigate={navigate} onAdd={add} onOpenSource={openSource} onUse={chooseById} onRetry={() => refresh(value => value + 1)}
@@ -127,17 +171,35 @@ export function AgentAssistant({ service, payload, onClose, settingsStore, onCon
               hostingSettingsStore={settingsStore}
               onRetrySettings={() => void settingsStore?.load()}
               onOpenHostingOwner={ownerId => setHostingConfiguration({ ownerId })}
-              onConfigureHosting={() => setHostingConfiguration({})} />
+              onConfigureHosting={() => setHostingConfiguration({})}
+              catalog={catalog}
+              onCatalogChange={setCatalog}
+              onRefreshCatalog={() => refreshCatalog(false)}
+              onConfigurationSaved={onConfigurationSaved}
+              onProviderSaved={saved} />
           </section>
           {localVisited ? <section hidden={page !== "agents"} className="agent-assistant__page" data-ai-page="agents"><UiPortalScope>
-            <div className="agent-assistant__page-heading"><h2>本地 Agent</h2><span className="agent-assistant__muted">宿主电脑 · {localConnections.length} 个连接</span></div>
+            <div className="agent-assistant__page-heading"><h2>本地 Agent</h2>{!catalog ? <span className="agent-assistant__muted">宿主电脑 · {localConnections.length} 个连接</span> : null}</div>
             {error ? <SettingsFeedback tone="danger">{error}</SettingsFeedback> : null}
-            <div className="agent-assistant__local-configuration">{LocalConfiguration ? <LocalConfiguration onSaved={saved} /> : <p className="agent-assistant__empty-note">当前环境未启用本地 Agent 扩展。</p>}</div>
-            {localConnections.length && payload.canvasId && payload.nodeId ? <><div className="agent-assistant__section-heading"><h3>用于当前目标</h3></div><ul className="agent-assistant__list">{localConnections.map(connection => <li key={connection.connectionId}><div className="agent-assistant__identity"><strong><span className="service-identity"><ServiceLogo service={connection.adapterId} />{connection.name}</span></strong><p>{connectionState(connection)}</p></div><Button size="sm" tone="primary" disabled={!connection.ready} onClick={() => choose(connection)}>使用</Button></li>)}</ul></> : null}
+            {catalog ? (
+              <AgentHubView
+                catalog={catalog}
+                onCatalogChange={setCatalog}
+                onRefreshCatalog={() => refreshCatalog(false)}
+                onConfigureProvider={openSource}
+                onOpenMoreProviders={() => add("agent")}
+                onConfigurationSaved={onConfigurationSaved}
+                onProviderSaved={saved}
+              />
+            ) : (
+              // 目录未就绪（首帧或读取失败）时回退到扩展贡献的本机配置面板：
+              // 头部由页面标题承担，这里只保留面板正文。
+              <div className="agent-assistant__agents-fallback">{LocalConfiguration ? <LocalConfiguration onSaved={saved} /> : <p className="agent-assistant__empty-note">当前环境未启用本地 Agent 扩展。</p>}</div>
+            )}
           </UiPortalScope></section> : null}
           <section hidden={page !== "mcp"} className="agent-assistant__page" data-ai-page="mcp"><UiPortalScope><div className="agent-assistant__page-heading"><h2>MCP 服务</h2></div><McpConnectionPanel canvasId={payload.canvasId} onStatusChange={setMcp} refreshRevision={revision} /></UiPortalScope></section>
           {servicesVisited ? <section hidden={page !== "sources"} className="agent-assistant__page" data-ai-page="sources"><UiPortalScope>
-            {service.listServiceConnections || service.serviceConnectionDirectory ? <ServiceSources service={service} connections={connections} contributions={contributions.filter(entry => entry.kind !== "installed")} payload={payload} settingsStore={settingsStore} directoryState={directoryState} addRequest={addRequest} addCapability={addCapability} sourceRequest={sourceRequest} onSaved={saved} onChoose={choose} /> : <ConnectionPanel key={sourceRequest?.id} local={false} connections={sourceConnections} contributions={contributions.filter(entry => entry.kind !== "installed")} payload={sourceRequest ? { ...payload, connectionId: sourceRequest.id } : payload} loading={loading} onSaved={saved} onChoose={choose} />}
+            {service.listServiceConnections || service.serviceConnectionDirectory ? <ServiceSources service={service} connections={connections} contributions={contributions.filter(entry => entry.kind !== "installed")} payload={payload} settingsStore={settingsStore} directoryState={directoryState} addRequest={addRequest} addCapability={addCapability} sourceRequest={sourceRequest} onSaved={saved} onChoose={choose} /> : <ConnectionPanel key={sourceRequest?.id} connections={sourceConnections} contributions={contributions.filter(entry => entry.kind !== "installed")} payload={sourceRequest ? { ...payload, connectionId: sourceRequest.id } : payload} loading={loading} onSaved={saved} onChoose={choose} />}
           </UiPortalScope></section> : null}
           {historyVisited ? <section hidden={page !== "generation-history"} className="agent-assistant__page agent-assistant__history" data-ai-page="generation-history">
             <div className="agent-assistant__page-heading"><h2>生成历史</h2></div>
@@ -199,12 +261,12 @@ function ModelTypeTags({ types }: { types: readonly string[] }) {
   const labels = MODEL_TYPE_LABELS.filter(([type]) => types.includes(type));
   return <span className="agent-assistant__model-types">{labels.length ? labels.map(([type, label]) => <span key={type} data-model-type={type}>{label}</span>) : <span>模型待发现</span>}</span>;
 }
-function ConnectionPanel({ local, compact = false, connections, contributions, payload, loading, onSaved, onChoose }: {
-  local: boolean; connections: AgentConnectionView[]; contributions: readonly ConfigurationContribution[];
+function ConnectionPanel({ compact = false, connections, contributions, payload, loading, onSaved, onChoose }: {
+  connections: AgentConnectionView[]; contributions: readonly ConfigurationContribution[];
   payload: Payload; loading: boolean; onSaved: () => void; onChoose: (connection: AgentConnectionView) => void;
   compact?: boolean;
 }) {
-  const initialKind = local ? payload.kind === "installed" ? "installed" : "" : ["api-key", "login"].includes(payload.kind ?? "") ? payload.kind! : "";
+  const initialKind = ["api-key", "login"].includes(payload.kind ?? "") ? payload.kind! : "";
   const [page, setPage] = useState<Page>(initialKind || payload.connectionId ? "configuration" : payload.page === "add" ? "add" : "connections");
   const [kind] = useState(initialKind);
   const [selected, setSelected] = useState<string | null>(payload.connectionId ?? null);
@@ -215,18 +277,16 @@ function ConnectionPanel({ local, compact = false, connections, contributions, p
   const back = () => { setPage("connections"); setSelected(null); };
   const saved = (id: string) => { onSaved(); back(); setNotice(id ? "已保存" : null); };
   const contextual = Boolean(payload.canvasId && payload.nodeId);
-  const heading = local ? "本地 Agent" : "API 与账号授权";
-  const showAddAction = !local;
-  const showNavigation = !compact || notice || showAddAction;
+  const showNavigation = !compact || Boolean(notice);
   return <>
-    {page !== "connections" ? <nav className="agent-assistant__back"><Button size="sm" tone="ghost" icon={<BackIcon size={14} />} onClick={back}>{local ? "所有本地助手" : "所有模型提供商"}</Button></nav> : null}
+    {page !== "connections" ? <nav className="agent-assistant__back"><Button size="sm" tone="ghost" icon={<BackIcon size={14} />} onClick={back}>所有模型提供商</Button></nav> : null}
     {page === "connections" ? <>
-      {showNavigation ? <div className={`agent-assistant__navigation${compact ? " agent-assistant__navigation--compact" : ""}`}>{compact ? null : <h3>{heading}</h3>}{notice ? <span>{notice}</span> : null}{showAddAction ? <Button size="sm" onClick={() => { setSelected(null); setPage("add"); }}>添加连接</Button> : null}</div> : null}
-      {loading ? <p>正在读取连接…</p> : connections.length === 0 ? local ? <div className="agent-assistant__local-empty"><div className="agent-assistant__local-empty-copy"><strong>连接宿主电脑上的 Agent</strong><p>检测到本机 Agent 后，它们会直接出现在这里。也可以先选择一种本地 Agent 完成配置。</p></div><AddConnectionForm contributions={contributions} onSaved={saved} local /></div> : <div className="agent-assistant__empty"><p>尚未配置 API 或账号授权。</p></div> : <ul className="agent-assistant__list">{connections.map(connection => <li key={connection.connectionId}>
+      {showNavigation ? <div className={`agent-assistant__navigation${compact ? " agent-assistant__navigation--compact" : ""}`}>{compact ? null : <h3>API 与账号授权</h3>}{notice ? <span>{notice}</span> : null}<Button size="sm" onClick={() => { setSelected(null); setPage("add"); }}>添加连接</Button></div> : null}
+      {loading ? <p>正在读取连接…</p> : connections.length === 0 ? <div className="agent-assistant__empty"><p>尚未配置 API 或账号授权。</p></div> : <ul className="agent-assistant__list">{connections.map(connection => <li key={connection.connectionId}>
         <div className="agent-assistant__identity"><strong><span className="service-identity"><ServiceLogo service={connection.authMode === "oauth" ? "chatgpt" : connection.adapterId} />{connection.name}</span></strong>{connectionState(connection) ? <p className="agent-assistant__status">{connectionState(connection)}</p> : null}</div>
         <div className="agent-assistant__actions"><Button size="sm" tone="ghost" onClick={() => { setSelected(connection.connectionId); setPage("configuration"); }}>管理</Button>{contextual ? <Button size="sm" tone="primary" disabled={!connection.ready} onClick={() => onChoose(connection)}>使用</Button> : null}</div>
       </li>)}</ul>}
-    </> : page === "add" ? <AddConnectionForm contributions={contributions} onSaved={saved} local={local} /> : selected && !current ? loading ? <p>正在读取连接…</p> : <p>此连接已不存在或属于另一入口，请返回列表重新选择。</p> : Config ? <div className="agent-assistant__configuration"><Config key={selected ?? kind} connectionId={selected ?? undefined} onSaved={saved} /></div> : <p>当前环境未启用此连接的配置扩展。请在设置页由管理员启用后重试。</p>}
+    </> : page === "add" ? <AddConnectionForm contributions={contributions} onSaved={saved} /> : selected && !current ? loading ? <p>正在读取连接…</p> : <p>此连接已不存在或属于另一入口，请返回列表重新选择。</p> : Config ? <div className="agent-assistant__configuration"><Config key={selected ?? kind} connectionId={selected ?? undefined} onSaved={saved} /></div> : <p>当前环境未启用此连接的配置扩展。请在设置页由管理员启用后重试。</p>}
   </>;
 }
 
@@ -235,8 +295,7 @@ function ProviderWebsite({ website, children, className = "" }: { website?: stri
   return <a className={`agent-assistant__provider-website ${className}`} href={href} target={href ? "_blank" : undefined} rel={href ? "noopener noreferrer" : undefined}>{children}</a>;
 }
 
-function AddConnectionForm({ contributions, onSaved, local, providerGroups = [], settingsStore, initialKind, capability }: {
-  local: boolean;
+function AddConnectionForm({ contributions, onSaved, providerGroups = [], settingsStore, initialKind, capability }: {
   contributions: ReadonlyArray<{
     id: string;
     kind: string;
@@ -267,13 +326,13 @@ function AddConnectionForm({ contributions, onSaved, local, providerGroups = [],
     const container = addRef.current?.closest<HTMLElement>(".agent-assistant__drawer-body, .agent-assistant__page");
     if (container) container.scrollTop = selectedKind ? 0 : selectionScrollTop.current;
   }, [selectedKind]);
-  const providerMethods = local ? [] : providerGroups.filter(group => !capability || group.modelTypes.includes(capability === "agent" ? "language" : capability));
-  const loginProviderMethods = local ? [] : contributions
+  const providerMethods = providerGroups.filter(group => !capability || group.modelTypes.includes(capability === "agent" ? "language" : capability));
+  const loginProviderMethods = contributions
     .filter(entry => entry.kind === "provider-login")
     .filter(entry => !capability || (entry.modelTypes ?? []).includes(capability === "agent" ? "language" : capability))
     .map(entry => ({ type: "login-provider" as const, id: `login-provider:${entry.id}`, setupOrder: entry.setupOrder ?? 60, label: entry.label, entry }));
   const methods = [
-    ...kinds.filter(item => local ? item.id === "installed" : item.id !== "installed" && (!capability || capability === "agent"))
+    ...kinds.filter(() => !capability || capability === "agent")
       .map(item => ({ type: "connection" as const, id: item.id, setupOrder: item.setupOrder, item })),
     ...providerMethods.map(group => ({ type: "provider" as const, id: `provider:${group.providerId}`, setupOrder: group.setupOrder ?? 100, group })),
     ...loginProviderMethods,
@@ -311,7 +370,7 @@ function AddConnectionForm({ contributions, onSaved, local, providerGroups = [],
         <ProviderWebsite website={website}><strong>{item.label}</strong></ProviderWebsite>
         <span className="agent-assistant__brands">{item.services.map(service => <ProviderWebsite website={website} key={service.id}><span className="service-identity"><ServiceLogo service={service.id} size={18} />{service.name}</span></ProviderWebsite>)}</span>
         <span className="agent-assistant__method-description">{available ? item.detail : "当前环境未启用"}</span>
-        <div className="agent-assistant__method-footer">{id !== "installed" ? <ModelTypeTags types={["language"]} /> : null}<Button size="sm" tone="primary" disabled={!available} onClick={() => selectMethod(id)}>配置</Button></div>
+        <div className="agent-assistant__method-footer"><ModelTypeTags types={["language"]} /><Button size="sm" tone="primary" disabled={!available} onClick={() => selectMethod(id)}>配置</Button></div>
       </div>;
     })}</div>
     {capability && capability !== "agent" && !providerMethods.length && selectedKind === null ? <p className="agent-assistant__empty-note">当前没有可配置的{MODEL_TYPE_LABELS.find(([type]) => type === capability)?.[1]}提供商扩展。</p> : null}
@@ -434,7 +493,7 @@ function ServiceSources({ service, connections, contributions, payload, settings
       return <li key={source.serviceConnectionId}><div className="agent-assistant__identity"><strong><span className="agent-assistant__provider-mark"><PluginIconMark icon={icon} size={22} /></span>{source.name}</strong></div><div className="agent-assistant__meta"><ProviderBalanceSlot providerId={providerId} contributions={balanceContributions} /><span className="agent-assistant__state" data-tone={state.tone}>{state.label}{source.managedByAdministrator ? " · 只读" : ""}</span></div><div className="agent-assistant__actions"><Button size="sm" tone="ghost" onClick={() => open(source.serviceConnectionId)}>配置</Button>{connection && payload.canvasId && payload.nodeId ? <Button size="sm" disabled={!connection.ready} onClick={() => onChoose(connection)}>使用</Button> : null}</div></li>;
     })}</ul> : null}
     {addVisited ? <AssistantDrawer title={activeCapability ? `添加${activeCapability === "agent" ? " Agent" : MODEL_TYPE_LABELS.find(([type]) => type === activeCapability)?.[1]}提供商` : "添加模型提供商"} onClose={back} hidden={!adding} wide>
-      <AddConnectionForm key={`${addRequest}:${initialMethod ?? activeCapability ?? "all"}`} capability={activeCapability} local={false} initialKind={initialMethod ?? (activeCapability ? undefined : payload.kind)} contributions={contributions} providerGroups={providerGroups} settingsStore={settingsStore} onSaved={() => { onSaved(); back(); }} />
+      <AddConnectionForm key={`${addRequest}:${initialMethod ?? activeCapability ?? "all"}`} capability={activeCapability} initialKind={initialMethod ?? (activeCapability ? undefined : payload.kind)} contributions={contributions} providerGroups={providerGroups} settingsStore={settingsStore} onSaved={() => { onSaved(); back(); }} />
       {settings?.status === "loading" ? <p>正在读取提供商…</p> : settings?.status === "error" ? <SettingsFeedback tone="danger">{settings.error} <Button size="sm" onClick={() => void settingsStore?.load()}>重试</Button></SettingsFeedback> : settings?.status === "unauthorized" ? <p>提供商配置由管理员管理。个人 API 与账号授权仍可使用。</p> : null}
     </AssistantDrawer> : null}
     <AssistantDrawer title={current?.name ?? "连接配置"} onClose={back} hidden={!selected}>

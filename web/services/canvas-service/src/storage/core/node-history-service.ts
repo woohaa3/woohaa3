@@ -9,7 +9,7 @@
  *
  * 关键约束：
  * - 登记历史不推进 canvas revision、不广播 room update；
- * - 恢复重新读取最新画布，校验写权限、节点类型、归属、可解析与无 active generation；
+ * - 恢复重新读取最新画布，校验写权限、节点类型、归属与可解析，并通过清空 activeRunId 让在途生成按 latest-run-wins 变旧；
  * - 恢复以稳定 operation identity 提交**单个**原子 command batch，保留 `modelPlacement`
  *   且不改动 prompt / panelPrompt / parameters / inputMapping。
  */
@@ -354,7 +354,6 @@ export class NodeHistoryApplicationService {
     nodeId: string;
     entryId: string;
     expectedCurrentIdentity?: string;
-    rejectActiveGeneration?: boolean;
   }): Promise<NodeHistoryRestoreOutcome> {
     return restoreNodeHistory(this.restoreDeps, input);
   }

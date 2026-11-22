@@ -20,6 +20,7 @@ import {
   createCliExecutorClient,
   followCliTurn,
   readCliDaemonIdentity,
+  terminalPollTimeoutMs,
   type CliJsonRpcRequest
 } from "./cli-executor-client.js";
 import {
@@ -981,4 +982,100 @@ describe.skipIf(!HAS_CLI_BIN)("real woohaa3-cli daemon integration", () => {
       client.workspaceRpc("workspace.read", { handle, path: "shared/sub/note.txt" })
     ).rejects.toMatchObject({ code: "workspace-stale" });
   }, 20_000);
+});
+
+describe("terminal RPC and pkg.catalogProbe", () => {
+  it("sends camelCase terminal methods and normalizes session/poll", async () => {
+    const seen: CliJsonRpcRequest[] = [];
+    const client = createCliExecutorClient({
+      socketPath: "/tmp/unused.sock",
+      token: "tok",
+      workspaceKey: "ws",
+      rpcRequest: async (request) => {
+        seen.push(request);
+        if (request.method === "terminal.create") {
+          return {
+            session_id: "term-1",
+            tool_id: "codex",
+            title: "Codex",
+            state: "live",
+            status: { state: "idle", updated_at: "2026-11-21T00:00:00.000Z" },
+            cols: 100,
+            rows: 32,
+            pid: 9,
+            exit_code: null,
+            canvas_id: "canvas-1",
+            service_connection_id: "src-1",
+            created_at: "2026-11-21T00:00:00.000Z"
+          };
+        }
+        if (request.method === "terminal.list") return { sessions: [{ sessionId: "term-1", toolId: "codex", state: "live" }] };
+        if (request.method === "terminal.get") return { session: { sessionId: "term-1", toolId: "codex" }, screenText: "hi" };
+        if (request.method === "terminal.poll") {
+          return {
+            session_id: "term-1",
+            first_paint_base64: "AQ==",
+            chunks: [{ seq: 2, data_base64: "Ag==" }],
+            next_cursor: 2,
+            state: "live",
+            status: { state: "working" },
+            exit_code: null
+          };
+        }
+        if (request.method === "pkg.catalogProbe") return { tools: [{ toolId: "codex" }] };
+        return { ok: true };
+      }
+    });
+
+    const created = await client.terminalCreate({
+      toolId: "codex",
+      canvasId: "canvas-1",
+      providerInjection: { serviceConnectionId: "src-1", wireApi: "openai-responses", baseUrl: "https://api.example/v1", apiKey: "secret" }
+    });
+    expect(created).toMatchObject({
+      sessionId: "term-1",
+      toolId: "codex",
+      canvasId: "canvas-1",
+      serviceConnectionId: "src-1",
+      status: { state: "idle", updatedAt: "2026-11-21T00:00:00.000Z" }
+    });
+    expect(seen[0]).toMatchObject({
+      method: "terminal.create",
+      token: "tok",
+      workspaceKey: "ws",
+      params: { toolId: "codex", canvasId: "canvas-1", providerInjection: { apiKey: "secret", wireApi: "openai-responses" } }
+    });
+
+    expect((await client.terminalList()).sessions).toEqual([expect.objectContaining({ sessionId: "term-1" })]);
+    expect(await client.terminalGet({ sessionId: "term-1" })).toMatchObject({ session: { sessionId: "term-1" }, screenText: "hi" });
+    const polled = await client.terminalPoll({ sessionId: "term-1", cursor: 0, includeFirstPaint: true, waitMs: 20_000 });
+    expect(polled).toMatchObject({
+      sessionId: "term-1",
+      firstPaintBase64: "AQ==",
+      chunks: [{ seq: 2, dataBase64: "Ag==" }],
+      nextCursor: 2,
+      status: { state: "working" }
+    });
+    expect(seen.find((item) => item.method === "terminal.poll")?.params).toMatchObject({ waitMs: 15_000, includeFirstPaint: true });
+    await client.terminalInput({ sessionId: "term-1", text: "hi" });
+    await client.terminalResize({ sessionId: "term-1", cols: 80, rows: 24 });
+    await client.terminalInterrupt({ sessionId: "term-1" });
+    await client.terminalSendContext({ sessionId: "term-1", text: "ctx", submit: false });
+    await client.terminalKill({ sessionId: "term-1" });
+    expect(await client.pkgCatalogProbe()).toEqual({ tools: [{ toolId: "codex" }] });
+    expect(seen.map((item) => item.method)).toEqual([
+      "terminal.create",
+      "terminal.list",
+      "terminal.get",
+      "terminal.poll",
+      "terminal.input",
+      "terminal.resize",
+      "terminal.interrupt",
+      "terminal.sendContext",
+      "terminal.kill",
+      "pkg.catalogProbe"
+    ]);
+    expect(terminalPollTimeoutMs(15_000)).toBe(20_000);
+    expect(terminalPollTimeoutMs(0)).toBe(10_000);
+  });
 });

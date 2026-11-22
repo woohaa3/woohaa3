@@ -607,7 +607,7 @@ export const applicationPlugin: HostPlugin<ApplicationPluginConfig> = {
       host,
       logger: ctx.log.scope("cordis")
     });
-    const module: ApplicationModule = { service, runtime, definitions, sourceRegistry, siteGate, safeMode: config.safeMode ?? null };
+    const module: ApplicationModule = { service, runtime, definitions, sourceRegistry, siteGate, agentRoles, safeMode: config.safeMode ?? null };
     ctx.provide("application", module);
     ctx.effect(() => ctx.gateway.route(ROUTE_ORDER.application, (req, res) => service.handle(req, res)));
     await runtime.activate();

@@ -146,6 +146,23 @@ it("does not overwrite a camera changed externally while editing", async () => {
 });
 
 
+it("offers more aspect presets and accepts a custom width and height", async () => {
+  await renderEditor();
+  await click("画幅");
+  await click("21:9");
+  expect(worldCameraEditorStore.getSnapshot()?.draft.aspect).toEqual({ width: 21, height: 9 });
+  await click("画幅");
+  await click("自定义");
+  const [width, height] = host.querySelectorAll<HTMLInputElement>(".world-camera-editor__aspect-custom input");
+  expect(width).toBeTruthy();
+  expect(height).toBeTruthy();
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  await act(async () => { setValue.call(width!, "1200"); width!.dispatchEvent(new Event("input", { bubbles: true })); });
+  await act(async () => { setValue.call(height!, "500"); height!.dispatchEvent(new Event("input", { bubbles: true })); });
+  expect(worldCameraEditorStore.getSnapshot()?.draft.aspect).toEqual({ width: 1200, height: 500 });
+  expect(host.querySelector<HTMLButtonElement>('button[aria-label="保存并退出"]')?.disabled).toBe(false);
+});
+
 it("returns from explicit free movement to composition, preserving the draft before exit confirmation", async () => {
   await renderEditor();
   await click("自由移动");

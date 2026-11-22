@@ -5,6 +5,7 @@ import { Button, Collapsible } from "@woohaa3/ui/primitives";
 import { TextInput, SelectInput } from "@woohaa3/ui/forms";
 import { ChevronDownIcon, ServiceLogo } from "@woohaa3/ui/icons";
 import { SettingsSection, SettingsFeedback } from "@woohaa3/ui/settings";
+import { inferSdkAdapterFromUrl } from "../shared.js";
 import type {
   SdkAgentAdapterView,
   SdkAgentConnectionView,
@@ -44,6 +45,7 @@ export function SdkAgentSettingsPanel({
   const [adapters, setAdapters] = useState<SdkAgentAdapterView[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
   const [adapterId, setAdapterId] = useState("compat-chat");
+  const [userSelectedAdapter, setUserSelectedAdapter] = useState(false);
   const [baseUrl, setBaseUrl] = useState("");
   const [secret, setSecret] = useState("");
   const [modelsText, setModelsText] = useState("");
@@ -130,6 +132,7 @@ export function SdkAgentSettingsPanel({
   const reset = (entry?: SdkAgentConnectionView) => {
     setSavedWithoutModels(null);
     setTestFailed(false);
+    setUserSelectedAdapter(false);
     setEditing(entry?.connectionId ?? null);
     setAdapterId(entry?.adapterId ?? "compat-chat");
     setBaseUrl(
@@ -302,25 +305,33 @@ export function SdkAgentSettingsPanel({
             void save();
           }}
         >
-          <div className="settings-section__field">
-            <span>API 协议</span>
-            <SelectInput label="API 协议" value={adapterId} disabled={Boolean(busy) || loading} onValueChange={(value) => { setAdapterId(value); setBaseUrl(""); setSecret(""); setModelsText(""); setConfirm(null); setNotice(null); setTestFailed(false); }} options={adapters.filter(entry => entry.adapterId === adapterId || !["codex-agent-sdk", "claude-agent-sdk"].includes(entry.adapterId)).map(entry => ({ value: entry.adapterId, label: entry.label }))} />
-          </div>
-          {adapter?.allowCustomBaseUrl ? <label className="settings-section__field">
-            <span>Base URL</span>
-            <TextInput
-              aria-label="Base URL"
-              type="url"
-              value={baseUrl}
-              placeholder={
-                adapter?.officialBaseUrl ?? "https://api.openai.com/v1"
-              }
-              disabled={
-                Boolean(busy) || loading || !adapter?.allowCustomBaseUrl
-              }
-              onChange={(event) => { setBaseUrl(event.target.value); setTestFailed(false); }}
-            />
-          </label> : null}
+          {adapter?.allowCustomBaseUrl ? (
+            <label className="settings-section__field">
+              <span>Base URL</span>
+              <TextInput
+                aria-label="Base URL"
+                type="url"
+                value={baseUrl}
+                placeholder={
+                  adapter?.officialBaseUrl ?? "https://api.openai.com/v1"
+                }
+                disabled={
+                  Boolean(busy) || loading || !adapter?.allowCustomBaseUrl
+                }
+                onChange={(event) => {
+                  const val = event.target.value;
+                  setBaseUrl(val);
+                  setTestFailed(false);
+                  if (!userSelectedAdapter && !editing) {
+                    const inferred = inferSdkAdapterFromUrl(val);
+                    if (inferred && inferred !== adapterId) {
+                      setAdapterId(inferred);
+                    }
+                  }
+                }}
+              />
+            </label>
+          ) : null}
           <label className="settings-section__field">
             <span>API Key</span>
             <TextInput
@@ -334,26 +345,63 @@ export function SdkAgentSettingsPanel({
                   : "粘贴服务提供的 API Key"
               }
               disabled={Boolean(busy) || loading}
-              onChange={(event) => { setSecret(event.target.value); setTestFailed(false); }}
+              onChange={(event) => {
+                setSecret(event.target.value);
+                setTestFailed(false);
+              }}
             />
           </label>
           <Collapsible
             open={advanced}
             onOpenChange={setAdvanced}
+            forceMount
             trigger={
               <>
                 <ChevronDownIcon size={14} />
-                手动指定模型（可选）
+                高级设置（协议与模型）
               </>
             }
           >
+            <div className="settings-section__field">
+              <span>API 协议</span>
+              <SelectInput
+                label="API 协议"
+                value={adapterId}
+                disabled={Boolean(busy) || loading}
+                onValueChange={(value) => {
+                  setUserSelectedAdapter(true);
+                  setAdapterId(value);
+                  setBaseUrl("");
+                  setSecret("");
+                  setModelsText("");
+                  setConfirm(null);
+                  setNotice(null);
+                  setTestFailed(false);
+                }}
+                options={adapters
+                  .filter(
+                    (entry) =>
+                      entry.adapterId === adapterId ||
+                      !["codex-agent-sdk", "claude-agent-sdk"].includes(
+                        entry.adapterId,
+                      ),
+                  )
+                  .map((entry) => ({
+                    value: entry.adapterId,
+                    label: entry.label,
+                  }))}
+              />
+            </div>
             <label className="settings-section__field">
               <span>模型 ID</span>
               <TextInput
                 aria-label="模型 ID"
                 value={modelsText}
                 disabled={Boolean(busy)}
-                onChange={(event) => { setModelsText(event.target.value); setTestFailed(false); }}
+                onChange={(event) => {
+                  setModelsText(event.target.value);
+                  setTestFailed(false);
+                }}
                 placeholder={
                   current?.models.join(", ") ||
                   "服务不提供模型列表时填写，多个用逗号分隔"

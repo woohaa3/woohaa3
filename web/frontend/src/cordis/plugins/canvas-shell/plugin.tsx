@@ -19,6 +19,7 @@ import { CanvasUndoControls } from "./canvas-undo-controls.js";
 import { CanvasEditStatus } from "./canvas-edit-status.js";
 import { CanvasEditScopeControl } from "./canvas-edit-scope-control.js";
 import { CanvasUndoToast } from "./canvas-undo-toast.js";
+import { CanvasInteractionNotice } from "./canvas-interaction-notice.js";
 import { SearchIcon } from "@woohaa3/ui/icons";
 import { canvasSearchStore } from "../../services/canvas-search-store.js";
 import { workingCanvasOf, woohaa3CanvasStore } from "../../services/canvas-state/index.js";
@@ -228,6 +229,15 @@ export function canvasShellExtension(): Plugin.Function<void> {
         render: () => <CanvasUndoToast edit={ctx.canvasEdit} />
       });
       ctx.effect(() => () => removeUndoToast(), "canvas-shell-undo-toast");
+
+      // 拖拽/编辑被服务端拒绝回滚时的明确提示（如空间租约占用、版本冲突）。
+      const removeInteractionNotice = ctx.slots.register("canvas.overlay", {
+        id: "canvas-interaction-notice",
+        owner: CANVAS_SHELL_PLUGIN_ID,
+        priority: 26,
+        render: () => <CanvasInteractionNotice edit={ctx.canvasEdit} />
+      });
+      ctx.effect(() => () => removeInteractionNotice(), "canvas-shell-interaction-notice");
 
       // 查找作品面板（change: 2026-10-09-improve-canvas-workflow，任务 4.2）。
       const removeSearch = ctx.slots.register("canvas.overlay", {

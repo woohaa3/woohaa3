@@ -12,6 +12,7 @@ import { prepareModelResource } from "@woohaa3/contracts";
 import { DEFAULT_CANVAS_ID } from "../../services/canvas-session.js";
 import { woohaa3CanvasStore, workingCanvasOf } from "../../services/canvas-state/index.js";
 import { canvasSearchStore } from "../../services/canvas-search-store.js";
+import { canvasInteractionNoticeStore } from "../canvas-shell/canvas-interaction-notice.js";
 import {
   MODEL_SCENES_SERVICE,
   RUN_STATE_SERVICE,
@@ -159,9 +160,10 @@ export function canvasRuntimeExtension(options: CanvasRuntimeExtensionOptions = 
             return Promise.resolve(result.ok ? { ok: true as const } : { ok: false as const, reason: result.reason });
           },
           recordExternal: (entry) => ctx.canvasEdit.recordExternal(entry),
-          // 提交/回调错误不静默：记录诊断（手势仍由输入层复位）。
+          // 提交/回调错误不静默：记录诊断并向用户展示清晰的回滚提示（手势仍由输入层复位）。
           onInteractionError: (error) => {
             console.error("[canvas-runtime] interaction error", error);
+            canvasInteractionNoticeStore.notify(error);
           },
           // 聚焦相机输入只被真正 modal Dialog 阻断（design D6）。
           isFocusInputBlocked: () => ctx.inputScopes.blocksFocusInput(),

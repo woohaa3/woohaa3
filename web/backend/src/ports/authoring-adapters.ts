@@ -115,7 +115,7 @@ export function createToolGrantRegistry(options: {
       if (input.nodeId !== undefined && grant.nodeIds.length > 0 && !grant.nodeIds.includes(input.nodeId)) {
         return { ok: false, reason: "node-not-allowed" };
       }
-      if (grant.cameraId && !input.tool.startsWith("get_") && input.cameraId !== grant.cameraId) return { ok: false, reason: "camera-not-allowed" };
+      if (grant.cameraId && !grant.world && !input.tool.startsWith("get_") && input.cameraId !== grant.cameraId) return { ok: false, reason: "camera-not-allowed" };
       return { ok: true };
     },
     ...(store ? { close: () => store.close() } : {})

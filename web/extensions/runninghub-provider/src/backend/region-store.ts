@@ -16,7 +16,8 @@ import { isRunningHubRegion, type RunningHubRegion } from "../region.js";
 export const RUNNINGHUB_REGION_DOCUMENT_KEY = "account/region";
 
 export type RunningHubRegionRecord = {
-  schemaVersion: 1;
+  // v2: 纠正此前单侧探测 unknown（网络超时/5xx）+ 对端 success 时误持久化 cn 的历史缓存。
+  schemaVersion: 2;
   region: RunningHubRegion;
   /** 当前 Key 的不可逆摘要；只用于判断 Key 是否变化。 */
   keyFingerprint: string;
@@ -37,12 +38,12 @@ export function runningHubKeyFingerprint(apiKey: string): string {
 function recordOf(value: unknown): RunningHubRegionRecord | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
-  if (record.schemaVersion !== 1) return undefined;
+  if (record.schemaVersion !== 2) return undefined;
   if (!isRunningHubRegion(record.region)) return undefined;
   if (typeof record.keyFingerprint !== "string" || record.keyFingerprint === "") return undefined;
   if (typeof record.detectedAt !== "number" || !Number.isFinite(record.detectedAt)) return undefined;
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     region: record.region,
     keyFingerprint: record.keyFingerprint,
     detectedAt: record.detectedAt
@@ -82,7 +83,7 @@ export function createRunningHubRegionStore(
 
     async save(apiKey, region) {
       const record: RunningHubRegionRecord = {
-        schemaVersion: 1,
+        schemaVersion: 2,
         region,
         keyFingerprint: fingerprintOf(apiKey),
         detectedAt: now()

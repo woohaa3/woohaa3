@@ -21,20 +21,25 @@ export function CanvasEditStatus({ edit }: { edit: CanvasEditService }) {
           {slow ? "等待确认" : `${waiting.length} 项等待保存`}
         </span>
       ) : null}
-      {conflicts.map(entry => (
-        <span className="canvas-edit-status__conflict" key={entry.id} data-testid="canvas-edit-status-conflict">
-          <span title={entry.error ?? entry.label}>{entry.label}未保存</span>
-          <button
-            type="button"
-            className="canvas-edit-status__skip"
-            data-testid="canvas-edit-status-skip"
-            title={entry.error ?? "跳过此记录"}
-            onClick={() => edit.skipConflict(entry.id)}
-          >
-            跳过
-          </button>
-        </span>
-      ))}
+      {conflicts.map(entry => {
+        const locked = Boolean(entry.error && /lease-conflict|占用|occupied|locked/i.test(entry.error));
+        return (
+          <span className="canvas-edit-status__conflict" key={entry.id} data-testid="canvas-edit-status-conflict">
+            <span title={entry.error ?? entry.label}>
+              {locked ? `${entry.label}未保存（目标被助手占用）` : `${entry.label}未保存`}
+            </span>
+            <button
+              type="button"
+              className="canvas-edit-status__skip"
+              data-testid="canvas-edit-status-skip"
+              title={entry.error ?? "跳过此记录"}
+              onClick={() => edit.skipConflict(entry.id)}
+            >
+              跳过
+            </button>
+          </span>
+        );
+      })}
     </div>
   );
 }

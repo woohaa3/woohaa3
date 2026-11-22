@@ -16,7 +16,7 @@ import { Tooltip } from "@woohaa3/ui/primitives";
 import { MapIcon } from "@woohaa3/ui/icons";
 import { DesktopCanvasBar } from "../desktop/canvas-window-controls.js";
 import { desktopBootstrap } from "../desktop/window-controls.js";
-import { normalizeCanvasMenuSections } from "@woohaa3/contracts";
+import { decodeTerminalConnectionId, normalizeCanvasMenuSections } from "@woohaa3/contracts";
 import type { AgentConnectionView } from "@woohaa3/contracts";
 import { assistantSelectionMemory, readAssistantPreference, rememberAssistantPreference } from "./services/assistant-execution/selection.js";
 import { mcpHintView } from "./mcp-hint.js";
@@ -204,7 +204,8 @@ function AuthoringGenerateContent(props: import("./contract/authoring.js").Autho
   const selectedConnection = hostOwnedConnections.find((entry) => entry.connectionId === effectiveConnectionId);
   const effectiveSourceId = selectedConnection?.adapterId ?? selectedSourceId;
   const activeSource = sources.find((source) => source.sourceId === effectiveSourceId) ?? null;
-  const sourceDisabled = Boolean(effectiveSourceId && !activeSource && !extensionStatusLoading);
+  const isTerminalConnection = Boolean(effectiveConnectionId && decodeTerminalConnectionId(effectiveConnectionId));
+  const sourceDisabled = !isTerminalConnection && Boolean(effectiveSourceId && !activeSource && !extensionStatusLoading);
   useEffect(() => {
     if (props.sourceSelection) return;
     const store = selectionMemory;
@@ -285,18 +286,23 @@ function AuthoringGenerateContent(props: import("./contract/authoring.js").Autho
           ...(sourceDisabled && effectiveSourceId ? [{ sourceId: effectiveSourceId, label: "先前来源（已停用）" }] : [])
         ],
         selectedSourceId: effectiveSourceId ?? "",
-        connections: hostOwnedConnections.map((entry) => ({
-          connectionId: entry.connectionId,
-          textDelivery: entry.capabilities?.textDelivery,
-          binding: { connectionId: entry.connectionId, adapterId: entry.adapterId, configRevision: entry.configRevision, credentialEpoch: entry.credentialEpoch },
-          label: entry.name,
-          ready: entry.ready && (props.mode === "text" ? Boolean(entry.capabilities?.textDelivery) : entry.capabilities?.tools !== false),
-          modelSelection: props.mode !== "text" && entry.authMode === "local-login" ? "tool-default" as const : "explicit" as const,
-          models: entry.models,
-          modelsError: entry.modelsError,
-          revision: `${entry.configRevision}:${entry.credentialEpoch}`,
-          reason: props.mode === "text" && !entry.capabilities?.textDelivery ? "此连接未提供文本交付能力" : props.mode !== "text" && entry.capabilities?.tools === false ? "此连接不支持作品修改，请选择其他助手" : entry.reason ?? null
-        })),
+        connections: hostOwnedConnections.map((entry) => {
+          const decoded = decodeTerminalConnectionId(entry.connectionId);
+          return {
+            connectionId: entry.connectionId,
+            textDelivery: entry.capabilities?.textDelivery,
+            binding: { connectionId: entry.connectionId, adapterId: entry.adapterId, configRevision: entry.configRevision, credentialEpoch: entry.credentialEpoch },
+            label: entry.name,
+            ready: decoded ? entry.ready : entry.ready && (props.mode === "text" ? Boolean(entry.capabilities?.textDelivery) : entry.capabilities?.tools !== false),
+            modelSelection: decoded
+              ? (decoded.kind === "provider" && entry.models.length > 0 ? "explicit" as const : "tool-default" as const)
+              : (props.mode !== "text" && entry.authMode === "local-login" ? "tool-default" as const : "explicit" as const),
+            models: entry.models,
+            modelsError: entry.modelsError,
+            revision: `${entry.configRevision}:${entry.credentialEpoch}`,
+            reason: props.mode === "text" && !entry.capabilities?.textDelivery ? "此连接未提供文本交付能力" : props.mode !== "text" && entry.capabilities?.tools === false ? "此连接不支持作品修改，请选择其他助手" : entry.reason ?? null
+          };
+        }),
         selectedConnectionId: effectiveConnectionId,
         onSelectSource: (sourceId: string) => {
           explicitSelectionRevision.current++;
@@ -307,6 +313,28 @@ function AuthoringGenerateContent(props: import("./contract/authoring.js").Autho
         },
         onSelectConnection: (connectionId: string) => {
           explicitSelectionRevision.current++;
+          if (decodeTerminalConnectionId(connectionId)) {
+            const sourceId = hostOwnedConnections.find((entry) => entry.connectionId === connectionId)?.adapterId ?? null;
+            pendingSourceSwitch.current = false;
+            setConnectionsError(null);
+            setSelectedConnectionId(connectionId);
+            setSelectedSourceId(sourceId);
+            selectionMemory.set(selectionKey, { sourceId, connectionId });
+            selectionMemory.set("last-explicit", { sourceId, connectionId });
+            const scopeId = conversation.getDataScopeId?.() ?? "page";
+            const previous = readAssistantPreference(scopeId);
+            if (sourceId) rememberAssistantPreference(scopeId, {
+              sourceId,
+              connectionId,
+              ...(previous?.connectionId === connectionId
+                ? {
+                    ...(previous.model !== undefined ? { model: previous.model } : {}),
+                    ...(previous.reasoningEffort !== undefined ? { reasoningEffort: previous.reasoningEffort } : {})
+                  }
+                : {})
+            });
+            return;
+          }
           if (!conversation.switchConnection) { setSelectedConnectionId(connectionId); return; }
           setSwitching(true);
           setConnectionsError(null);

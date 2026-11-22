@@ -23,6 +23,28 @@ function fetchFor(ai: Reply, cn: Reply, urls: string[] = []): typeof globalThis.
   }) as typeof globalThis.fetch;
 }
 
+function fetchByPath(
+  routes: {
+    aiUpload?: Reply;
+    cnUpload?: Reply;
+    aiAccount?: Reply;
+    cnAccount?: Reply;
+  },
+  urls: string[] = []
+): typeof globalThis.fetch {
+  return (async (input: string | URL | Request) => {
+    const url = String(input);
+    urls.push(url);
+    if (url === "https://www.runninghub.ai/openapi/v2/media/upload/binary" && routes.aiUpload) return routes.aiUpload();
+    if (url === "https://www.runninghub.cn/openapi/v2/media/upload/binary" && routes.cnUpload) return routes.cnUpload();
+    if (url === "https://www.runninghub.ai/uc/openapi/accountStatus" && routes.aiAccount) return routes.aiAccount();
+    if (url === "https://www.runninghub.cn/uc/openapi/accountStatus" && routes.cnAccount) return routes.cnAccount();
+    throw new Error(`Unexpected request: ${url}`);
+  }) as typeof globalThis.fetch;
+}
+
+const currencyStatus = (currency: string) => () => Response.json({ code: 0, data: { currency, apiType: "SHARED" } });
+
 /** 上传鉴权通过：空文件在上传接口会得到参数错误，而不是 Key 不存在。 */
 const accepted = () => Response.json({ code: 1, msg: "file is required" });
 /** 站点认出了 Key，但上传能力拒绝（例如 Key 类型不支持）。 */
@@ -87,9 +109,57 @@ describe("RunningHub 区域探测", () => {
     expect(result).toMatchObject({ ok: false, reason: "unreachable" });
   });
 
-  it("两站同时接受 → 记录歧义，不静默选边", async () => {
+  it("两站同时接受且账户接口未给出币种 → 记录歧义，不静默选边", async () => {
     const result = await detectRunningHubRegion({ apiKey: "k", fetchImpl: fetchFor(accepted, accepted) });
     expect(result).toMatchObject({ ok: false, reason: "ambiguous" });
+  });
+
+  it("两站上传同时接受时按 accountStatus 币种区分区域（USD→ai，CNY→cn）", async () => {
+    const aiResult = await detectRunningHubRegion({
+      apiKey: "k",
+      fetchImpl: fetchByPath({ aiUpload: accepted, cnUpload: accepted, aiAccount: currencyStatus("USD"), cnAccount: currencyStatus("USD") })
+    });
+    expect(aiResult).toMatchObject({ ok: true, region: "ai", accountState: "ready" });
+
+    const cnResult = await detectRunningHubRegion({
+      apiKey: "k",
+      fetchImpl: fetchByPath({ aiUpload: accepted, cnUpload: accepted, aiAccount: currencyStatus("CNY"), cnAccount: currencyStatus("CNY") })
+    });
+    expect(cnResult).toMatchObject({ ok: true, region: "cn", accountState: "ready" });
+  });
+
+  it("一侧上传超时/5xx、另一侧接受且无币种依据 → 无法确认，不误锁成另一站", async () => {
+    const netThenCn = await detectRunningHubRegion({
+      apiKey: "k",
+      fetchImpl: fetchByPath({
+        aiUpload: networkError,
+        cnUpload: accepted,
+        cnAccount: () => Response.json({ code: 0, data: {} })
+      })
+    });
+    expect(netThenCn).toMatchObject({ ok: false, reason: "unreachable" });
+
+    const aiThenErr = await detectRunningHubRegion({
+      apiKey: "k",
+      fetchImpl: fetchByPath({
+        aiUpload: accepted,
+        cnUpload: serverError,
+        aiAccount: () => Response.json({ code: 0, data: {} })
+      })
+    });
+    expect(aiThenErr).toMatchObject({ ok: false, reason: "unreachable" });
+  });
+
+  it("国际站上传超时但国内站接受且 accountStatus 返回 USD → 仍能识别为 ai/ready", async () => {
+    const rescued = await detectRunningHubRegion({
+      apiKey: "k",
+      fetchImpl: fetchByPath({
+        aiUpload: networkError,
+        cnUpload: accepted,
+        cnAccount: currencyStatus("USD")
+      })
+    });
+    expect(rescued).toMatchObject({ ok: true, region: "ai", accountState: "ready" });
   });
 
   it("站点认 Key 但上传被拒 → 仍选该站并标记 rejected", async () => {

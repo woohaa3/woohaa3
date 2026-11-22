@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { WORLD_CAMERA_ASPECT_PRESETS, worldCameraAspectPresetId, worldCameraFramingControl, worldCameraUiSettingsOf, withWorldCameraAspect, withWorldCameraFraming, type WorldCameraData } from "@woohaa3/contracts";
+import { WORLD_CAMERA_ASPECT_PRESETS, worldCameraAspectPresetId, worldCameraFramingControl, worldCameraUiSettingsOf, withWorldCameraAspect, withWorldCameraAspectSize, withWorldCameraFraming, type WorldCameraData } from "@woohaa3/contracts";
 import { Button } from "@woohaa3/ui/primitives";
 import { AdjustmentIcon } from "@woohaa3/ui/icons";
 import { SelectInput } from "@woohaa3/ui/forms";
@@ -43,6 +43,8 @@ export function CameraParameters({ camera, more, onMore, onValidity }: {
   const settings = worldCameraUiSettingsOf(camera);
   const framing = worldCameraFramingControl(settings);
   const angles = cameraAngles(camera);
+  const aspectPreset = worldCameraAspectPresetId(settings);
+  const [customAspect, setCustomAspect] = useState(aspectPreset === "custom");
   const update = (next: typeof settings) => {
     const current = worldCameraEditorStore.getSnapshot();
     if (current) worldCameraEditorStore.update({ ...current.draft, ...next });
@@ -56,10 +58,25 @@ export function CameraParameters({ camera, more, onMore, onValidity }: {
       <input type="range" min={framing.min} max={framing.max} step={0.1} value={framing.value}
         onChange={event => update(withWorldCameraFraming(settings, Number(event.target.value)))} />
     </label>
-    <div className="world-camera-editor__labeled-select"><span>画幅</span><SelectInput label="画幅" value={worldCameraAspectPresetId(settings)}
+    <div className="world-camera-editor__labeled-select"><span>画幅</span><SelectInput label="画幅" value={customAspect ? "custom" : aspectPreset}
       options={[...WORLD_CAMERA_ASPECT_PRESETS.map(preset => ({ value: preset.id, label: preset.label })),
-        ...(worldCameraAspectPresetId(settings) === "custom" ? [{ value: "custom", label: "自定义" }] : [])]}
-      onValueChange={value => update(withWorldCameraAspect(settings, value))} /></div>
+        { value: "custom", label: "自定义" }]}
+      onValueChange={value => {
+        if (value === "custom") { setCustomAspect(true); return; }
+        setCustomAspect(false);
+        validity("aspect-width", true);
+        validity("aspect-height", true);
+        update(withWorldCameraAspect(settings, value));
+      }} />
+      {customAspect ? <span className="world-camera-editor__aspect-custom">
+        <NumberField value={settings.aspect.width} min={1} step={1} title="画幅宽度"
+          onValidity={valid => validity("aspect-width", valid)}
+          onChange={value => update(withWorldCameraAspectSize(settings, value, settings.aspect.height))} />
+        <span>×</span>
+        <NumberField value={settings.aspect.height} min={1} step={1} title="画幅高度"
+          onValidity={valid => validity("aspect-height", valid)}
+          onChange={value => update(withWorldCameraAspectSize(settings, settings.aspect.width, value))} />
+      </span> : null}</div>
     <div className="world-camera-editor__more-anchor">
       <Button size="sm" aria-pressed={more} data-camera-more-trigger onClick={onMore}><AdjustmentIcon />机位精调</Button>
       <div className="world-camera-editor__popover" data-camera-popover={more ? "" : undefined} style={more ? undefined : { display: "none" }}>

@@ -63,4 +63,32 @@ describe("persistent tool grant store (task 2.2)", () => {
     ]);
     store.close();
   });
+
+  it("persists grant.world across restarts so live terminal world permissions survive backend restarts", () => {
+    const dir = tempDir();
+    const file = path.join(dir, "tool-grants.sqlite");
+    const worldGrant = {
+      ...grant,
+      token: "grant-world-1",
+      workId: "agent-terminal:canvas:abc12345",
+      world: {
+        contextId: "agent-terminal-ctx:ctx1",
+        completionId: "comp:agent-terminal:canvas:abc12345",
+        runId: "agent-terminal:canvas:abc12345",
+        epoch: 0,
+        executionId: "agent-terminal:canvas:abc12345",
+        scope: {
+          scope: { kind: "scene-area" as const, areaId: "area-1" },
+          scopeVersion: "terminal-osc7501"
+        }
+      }
+    };
+    const first = createSqliteToolGrantStore({ path: file });
+    first.put(worldGrant, "dev-admin");
+    first.close();
+
+    const second = createSqliteToolGrantStore({ path: file });
+    expect(second.load()).toEqual([{ grant: worldGrant, subject: "dev-admin", revokedAt: null }]);
+    second.close();
+  });
 });

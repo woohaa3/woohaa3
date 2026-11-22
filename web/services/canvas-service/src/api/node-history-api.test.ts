@@ -251,14 +251,34 @@ describe("节点历史 HTTP API", () => {
     expect(after.items[0]?.current).toBe(true);
   });
 
-  it("生成中恢复返回 409 conflict", async () => {
-    const { base, service } = await start(canvasWithNode("text", { taskStatus: "processing" }));
+  it("生成中恢复允许切换当前版本并清空 activeRunId（在途生成按 latest-run-wins 仅归档）", async () => {
+    const { base, service, room } = await start(canvasWithNode("image", { activeRunId: "run-inflight", taskStatus: "processing" }));
+    const storageKey = "sha256-" + "b".repeat(64);
     const { entryId } = await service.registerTaskResult({
-      canvasId: CANVAS, nodeId: "node-1", runId: "run-1", kind: "text", createdAt: NOW,
-      output: { mediaKind: "text", text: "hello" }
+      canvasId: CANVAS,
+      nodeId: "node-1",
+      runId: "run-1",
+      kind: "image",
+      createdAt: NOW,
+      output: {
+        mediaKind: "image",
+        asset: {
+          id: "asset-1",
+          title: "生成资产",
+          mediaKind: "image",
+          source: "generated",
+          status: "ready",
+          createdAt: NOW,
+          metadata: { storageKey, checksum: "b".repeat(64), contentType: "image/png", size: 1 }
+        }
+      }
     });
     const response = await fetch(`${base}${DEFAULT_NODE_HISTORY_API_BASE_PATH}/${CANVAS}/node-1/${entryId}/apply`, { method: "POST" });
-    expect(response.status).toBe(409);
+    expect(response.status).toBe(200);
+    expect(room.canvas.nodeData["node-1"]).toMatchObject({
+      activeRunId: "",
+      taskStatus: "successed"
+    });
   });
 
   it("画布级列表返回跨节点条目、安全标题与种类计数", async () => {

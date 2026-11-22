@@ -9,7 +9,9 @@ import { AssistantComposer, AssistantToolbar } from "@woohaa3/ui/assistant";
 import { Dialog } from "@woohaa3/ui/dialogs";
 import { Button } from "@woohaa3/ui/primitives";
 import { ImageIcon, SparklesIcon } from "@woohaa3/ui/icons";
-import { createHighEntropyId, IMAGE_DIRECTOR_SCENE_DEFAULT_PROMPT, reasoningEffortsOf, type AgentReasoningEffort } from "@woohaa3/contracts";
+import { createHighEntropyId, decodeTerminalConnectionId, IMAGE_DIRECTOR_SCENE_DEFAULT_PROMPT, reasoningEffortsOf, type AgentCatalogToolId, type AgentReasoningEffort } from "@woohaa3/contracts";
+import { submitNodeTerminalPrompt } from "../task-execution/agent-terminal-dock.js";
+import { formatCanvasSelectionForTerminal } from "../task-execution/canvas-context-formatter.js";
 import { definePlugin } from "../../plugin.js";
 import { workingCanvasOf, woohaa3CanvasStore } from "../../services/canvas-state/index.js";
 import { resolveCanonicalMediaUrl } from "../../services/media-remote.js";
@@ -60,12 +62,47 @@ export function ImageDirectorPanel({ ctx, canvasId, nodeId, visible, onClose, be
   useEffect(() => { if (model && draft.variant && !reasoningEffortsOf(model).includes(draft.variant as AgentReasoningEffort)) { update({ variant: "" }); setError("新模型不支持原思考强度，已恢复默认"); } }, [model, draft.variant]);
   const modelCapabilities = connection?.models.find(item => item.id === draft.model)?.capabilities;
   const candidateCapability = modelCapabilities?.textDelivery ?? connection?.capabilities.textDelivery;
-  const selectionInvalid = !connection?.ready || !connection.capabilities.tools || !connection.capabilities.targets?.includes("world") || !candidateCapability?.imageInput || candidateCapability.maxImages < 1 || !model || (!!draft.variant && !reasoningEffortsOf(model).includes(draft.variant as AgentReasoningEffort));
+  const decodedTerminal = connection ? decodeTerminalConnectionId(connection.connectionId) : null;
+  const localTerminal = Boolean(decodedTerminal && decodedTerminal.kind !== "provider");
+  const selectionInvalid = !connection?.ready || !connection.capabilities.tools || !connection.capabilities.targets?.includes("world") || !candidateCapability?.imageInput || candidateCapability.maxImages < 1 || (!localTerminal && !model) || (!!model && !!draft.variant && !reasoningEffortsOf(model).includes(draft.variant as AgentReasoningEffort));
   const canvas = workingCanvasOf(woohaa3CanvasStore.getState());
   const asset = canvas?.assets.find(item => item.id === canvas.nodeData[nodeId]?.outputAssetId);
   const thumbnail = resolveCanonicalMediaUrl(asset, canvasId);
   const submit = async () => {
-    if (!service?.submitImageDirectorScene || !connection || !model || selectionInvalid || submitting.current || !ctx.canvasSession.isWritable()) return;
+    if (!connection || selectionInvalid || submitting.current || !ctx.canvasSession.isWritable() || !draft.prompt.trim()) return;
+    if (decodedTerminal) {
+      submitting.current = true; setBusy(true); setError(null);
+      try {
+        const assetContext = formatCanvasSelectionForTerminal(canvas, [nodeId]);
+        const toolId: AgentCatalogToolId = decodedTerminal.kind === "custom" ? "custom" : decodedTerminal.toolId;
+        const result = await submitNodeTerminalPrompt({
+          canvasId,
+          nodeId,
+          ...(asset?.title ? { nodeTitle: asset.title } : {}),
+          toolId,
+          ...(decodedTerminal.kind === "custom" ? { customToolId: decodedTerminal.customToolId } : {}),
+          ...(decodedTerminal.kind === "provider" ? { serviceConnectionId: decodedTerminal.serviceConnectionId } : {}),
+          roleId: AGENT_ROLE_BINDINGS.sceneDirector,
+          ...(draft.model.trim() ? { model: draft.model } : {}),
+          prompt: draft.prompt,
+          assistantName: connection.name,
+          initialContext: [
+            `目标画布: ${canvasId}`,
+            `目标节点: ${nodeId}`,
+            `角色: ${AGENT_ROLE_BINDINGS.sceneDirector}`,
+            assetContext ? `图片资产上下文:\n${assetContext}` : `图片资产上下文: ${asset?.id ?? "（无）"}`,
+            `用户提示:\n${draft.prompt}`,
+          ].join("\n"),
+        });
+        if (result.ok) {
+          rememberAssistantPreference(scope, { sourceId: connection.adapterId, connectionId: connection.connectionId, model: draft.model, reasoningEffort: draft.variant as AgentReasoningEffort | "" });
+          if (live.current) { drafts.delete(key); onClose(); }
+        } else if (live.current) setError(result.error);
+      } catch (cause) { if (live.current) setError(cause instanceof Error ? cause.message : "创建未完成"); }
+      finally { submitting.current = false; if (live.current) setBusy(false); }
+      return;
+    }
+    if (!service?.submitImageDirectorScene || !model) return;
     submitting.current = true; setBusy(true); setError(null);
     selectionIntent.current = beginSelection?.() ?? null;
     requestId.current ??= createHighEntropyId("image-director");

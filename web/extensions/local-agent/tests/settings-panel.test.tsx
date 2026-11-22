@@ -212,3 +212,40 @@ it("OpenCode 和 CodeBuddy 缺失时各有官方安装入口和下一步说明",
   expect(el.querySelector('a[href="https://www.codebuddy.cn/docs/cli/installation"]')).not.toBeNull();
   expect(el.textContent).toContain("安装并登录后，点击“重新检测”，再选择“使用此工具”。");
 });
+
+it("已连接的本机工具不再提供打开终端入口，也不派发终端事件", async () => {
+  const api = remote();
+  const data = await api.list();
+  if (!data.ok) throw new Error();
+  const connection = {
+    connectionId: "c1",
+    adapterId: "codex-appserver",
+    name: "Codex",
+    label: "Codex",
+    runCategory: "local-appserver" as const,
+    authMode: "local-login" as const,
+    configRevision: 1,
+    requiresLocalLogin: true,
+    executableInstalled: true,
+    running: false,
+  };
+  vi.mocked(api.list).mockResolvedValue(
+    ok({ ...data.value, connections: [connection] }),
+  );
+  const openListener = vi.fn();
+  window.addEventListener("woohaa3-open-agent-terminal", openListener);
+  try {
+    await act(async () =>
+      root.render(<LocalAgentSettingsPanel remote={api} />),
+    );
+    expect(el.textContent).not.toContain("打开终端");
+    expect(
+      [...el.querySelectorAll("button")].some(
+        (button) => button.textContent === "打开终端",
+      ),
+    ).toBe(false);
+    expect(openListener).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener("woohaa3-open-agent-terminal", openListener);
+  }
+});

@@ -27,6 +27,10 @@ import type { ApplicationExtensionStatusService } from "../../services/applicati
 import type { GenerationModelsStatusService } from "../../services/generation-models-status.js";
 import type { SettingsRemote } from "../../services/settings-remote.js";
 import type { TaskNotificationService } from "../../contract/notification.js";
+import type { TaskCatalogService } from "../../contracts.js";
+import type { AgentConversationService } from "../../contract/agent-conversation.js";
+import type { CurrentUserService } from "../../services/current-user.js";
+import { agentDirectory } from "../../services/agent-directory.js";
 import { createSettingsEditSession, type SettingsEditSession } from "./edit-session.js";
 import type { SettingsPanelSource } from "./plugin-panels.js";
 import { SETTINGS_DIALOG_ID, SETTINGS_DIALOG_TITLE_ID, SettingsDialogChrome } from "./workspace/settings-dialog-chrome.js";
@@ -92,6 +96,7 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): Plugin.Func
       const settingsRemote = service<SettingsRemote>("settingsRemote");
       const statusService = service<ApplicationExtensionStatusService>("applicationExtensionStatus");
       const generationModels = service<GenerationModelsStatusService>("generationModelsStatus");
+      const taskCatalog = service<TaskCatalogService>("taskCatalog");
       // App scope 的通知服务：设置只消费，不在弹窗生命周期内创建第二份订阅。
       const notifications = ctx.get("taskNotifications" as never) as TaskNotificationService | undefined;
 
@@ -108,12 +113,37 @@ export function settingsPlugin(options: SettingsPluginOptions = {}): Plugin.Func
         version: () => ctx.slots.version()
       };
 
-      // 写配置会改变插件健康与模型可执行性；写成功后主动重取权威状态。
+      // 写配置会改变插件健康、模型目录与助手目录；写成功后主动重取权威状态。
+      // 若生成模型状态尚未建立基线（catalogRevision < 0）或修订未推进，补充使任务目录失效，
+      // 避免首次基线建立吞掉换 Key 后的模型列表刷新。
+      const refreshGenerationModelsAndCatalog = async () => {
+        const before = generationModels?.getSnapshot();
+        await generationModels?.refresh();
+        const after = generationModels?.getSnapshot();
+        const invalidatedByPolicy = Boolean(
+          generationModels &&
+            before &&
+            after &&
+            ((before.catalogRevision >= 0 && after.catalogRevision > before.catalogRevision) ||
+              (before.revision >= 0 && after.revision > before.revision))
+        );
+        if (!invalidatedByPolicy) {
+          taskCatalog?.invalidate();
+        }
+      };
+      const refreshAgentDirectory = async () => {
+        const conversationService = service<AgentConversationService>("agentConversationService");
+        const namespace = service<CurrentUserService>("currentUser")?.getSnapshot()?.dataScopeId;
+        if (conversationService && namespace) {
+          await agentDirectory(conversationService, namespace).load(true);
+        }
+      };
       // 复用当前 Canvas scope 的既有服务，不新建 poller/socket。
       const backend = createBackendSettingsStore(
         withRuntimeStateRefresh(settingsRemote ?? unavailableSettingsRemote, [
           () => statusService?.refresh() ?? Promise.resolve(),
-          () => generationModels?.refresh() ?? Promise.resolve()
+          refreshGenerationModelsAndCatalog,
+          refreshAgentDirectory
         ])
       );
       const { facade, notify, dispose } = createExtensionManagerFacade({

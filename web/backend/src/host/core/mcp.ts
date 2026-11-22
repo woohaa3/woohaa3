@@ -7,6 +7,7 @@ import { readRuntimeGeneratedImages } from "@woohaa3/application-service";
  */
 import { createMcpService } from "@woohaa3/mcp-service";
 import path from "node:path";
+import { acquireTerminalRoundWorldContext } from "../../agent-terminals/lease-stop-registry.js";
 import { createMemoryToolGrantStore, createSqliteToolGrantStore } from "../../ports/tool-grant-store.js";
 import type { SkillStepClient } from "@woohaa3/mcp-service";
 import type { HostPlugin } from "../context.js";
@@ -104,22 +105,29 @@ export const mcpPlugin: HostPlugin<{ env: Record<string, string | undefined> }> 
         return result.ok ? { ok: true, value: result.page } : { ok: false, code: result.code, message: result.message };
       }
     };
+    const withTerminalWorldLease = async <T>(
+      contextId: string,
+      run: (
+        world: NonNullable<typeof ctx.canvas.assistantWorld>,
+        resolvedContextId: string
+      ) => Promise<T> | T
+    ): Promise<T | { ok: false; code: "capability-unsupported"; message: string }> => {
+      const world = ctx.canvas.assistantWorld;
+      if (!world) return { ok: false, code: "capability-unsupported", message: "世界助手权威未装配" };
+      const acquired = await acquireTerminalRoundWorldContext(contextId, world);
+      if (!acquired.ok) return acquired as unknown as T;
+      return await run(world, acquired.contextId);
+    };
     const assistantWorld: import("@woohaa3/mcp-service").AssistantWorldToolClient = {
-      read: (input) => {
-        const world = ctx.canvas.assistantWorld;
-        if (!world) return { ok: false, code: "capability-unsupported", message: "世界助手权威未装配" };
-        return world.read(input);
-      },
-      write: async (input) => {
-        const world = ctx.canvas.assistantWorld;
-        if (!world) return { ok: false, code: "capability-unsupported", message: "世界助手权威未装配" };
-        return world.write(input);
-      },
-      complete: async (input) => {
-        const world = ctx.canvas.assistantWorld;
-        if (!world) return { ok: false, code: "capability-unsupported", message: "世界助手权威未装配" };
-        return world.complete(input);
-      }
+      read: (input) => withTerminalWorldLease(input.contextId, (world, resolvedContextId) =>
+        world.read({ ...input, contextId: resolvedContextId })
+      ),
+      write: (input) => withTerminalWorldLease(input.contextId, (world, resolvedContextId) =>
+        world.write({ ...input, contextId: resolvedContextId })
+      ),
+      complete: (input) => withTerminalWorldLease(input.contextId, (world, resolvedContextId) =>
+        world.complete({ ...input, contextId: resolvedContextId })
+      )
     };
     const mcp = createMcpService({
       env,

@@ -8,10 +8,9 @@
  *
  * 视频编辑能力由 optional `video-capture` Plugin 以 `VIDEO_EDIT_SERVICE` 提供。
  */
-import { roleIdForTarget } from "../../services/agent-role-bindings.js";
 import type { Context } from "@deepseek-ai/cordis";
 import type { Plugin } from "@deepseek-ai/cordis";
-import { useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import type { ExecutionLaunchFeedback } from "./execution-launch.js";
 import { AuthoringGenerateHost } from "../../host.js";
 import { ExecutionPanelSurface, resolveExecutionPanelSurface } from "./execution-panel-surface.js";
@@ -48,7 +47,6 @@ import {
 } from "../../navigation/contracts.js";
 import type { AgentConversationServiceHandle } from "../../services/agent-conversation-service.js";
 import { watchResourceEditHistory } from "./resource-edit-history.js";
-import { AgentConversationPanel } from "./execution-panel/agent-conversation-panel.js";
 // 文本宿主随执行面板定义装配：它只做一次节点类型判定并转交 composer，
 // 单独成 chunk 只会让打开文本面板多一次必然请求（change: 2026-10-27-merge-nonessential-panel-chunks）。
 import { TextExecutionHost } from "./text-execution-host.js";
@@ -57,6 +55,11 @@ import { TextExecutionHost } from "./text-execution-host.js";
 import { ModelExecutionHost } from "./model-execution-host.js";
 // 模型参数面板已随宿主的静态依赖进入启动包，保留 `lazy()` 只会多一次空转 Suspense。
 import { ModelParameterPanel } from "./model-parameter-panel.js";
+import {
+  AgentTerminalDock,
+  agentTerminalDockStore,
+  findNodeTerminal
+} from "./agent-terminal-dock.js";
 
 export const TASK_EXECUTION_PLUGIN_ID = "task-execution";
 export const NODE_EXECUTION_PANEL_TYPE = "node-execution";
@@ -65,6 +68,15 @@ export const GROUP_EXECUTION_PANEL_TYPE = "group-execution";
 export const DIRECTOR_EXECUTION_PANEL_TYPE = "director-execution";
 export const CAMERA_EXECUTION_PANEL_TYPE = "camera-execution";
 export const AGENT_CONVERSATION_PANEL_TYPE = "agent-conversation";
+
+function OpenNodeTerminal(props: { canvasId: string; nodeId?: string }) {
+  useEffect(() => {
+    const match = props.nodeId ? findNodeTerminal(props.canvasId, props.nodeId) : null;
+    if (match) agentTerminalDockStore.addOrActivateSession(match);
+    else if (props.nodeId) agentTerminalDockStore.setOpen(true);
+  }, [props.canvasId, props.nodeId]);
+  return null;
+}
 
 export function taskExecutionExtension(options: { canvasId?: string } = {}): Plugin.Function<void> {
   return definePlugin(
@@ -350,66 +362,14 @@ export function taskExecutionExtension(options: { canvasId?: string } = {}): Plu
       // 快照、定位确切回合，**不**重新提交；关闭恢复合法来源（由 Nav 保存的轻量来源 route）。
       const agentConversations = ctx.get("agentConversationService" as never) as AgentConversationServiceHandle | undefined;
       if (agentConversations) ctx.effect(() => watchResourceEditHistory(ctx, canvasId, agentConversations), "task-execution:resource-edit-history");
-      // 「返回生成面板」语义的实时来源：订阅选中节点与聚焦变化，供详情面板内部
-      // 用 useSyncExternalStore 派生按钮文案（render 本身保持无 hook，便于静态解析）。
-      const detailReturnSource = agentConversations
-        ? {
-            subscribe: (listener: () => void) => {
-              const offSelection = nodeSelectionStore.subscribe(listener);
-              const offNavigation = ctx.canvasNavigation.subscribe(listener);
-              return () => { offSelection(); offNavigation(); };
-            },
-            canReturn: () => agentConversations.canReturnToSource()
-          }
-        : undefined;
       const agentConversationPanel: CanvasPanelDefinition = {
         type: AGENT_CONVERSATION_PANEL_TYPE,
         owner: TASK_EXECUTION_PLUGIN_ID,
-        // 聚焦态占用公共侧栏容器（与检查器共用、互斥；design D6a）。
         focusPresentation: "sidebar",
         validate: (route) => route.type === AGENT_CONVERSATION_PANEL_TYPE && route.conversationId !== "" && route.requestId !== "",
         render: ({ route }) => {
-          if (route.type !== "agent-conversation" || !agentConversations) return null;
-          return (
-            <AgentConversationPanel
-              conversationId={route.conversationId}
-              requestId={route.requestId}
-              {...(route.nodeId ? { nodeId: route.nodeId } : {})}
-              {...(detailReturnSource ? { returnToSource: detailReturnSource } : {})}
-              service={agentConversations}
-              onManageAssistant={() => ctx.canvasNavigation.openDialog({ dialogId: "agent-assistant", payload: { canvasId: ctx.canvasScope.canvasId(), ...(agentConversations.getDetail()?.conversation.connectionId ? { connectionId: agentConversations.getDetail()!.conversation.connectionId } : {}) } })}
-              targetExecution={() => {
-                const detail = agentConversations.getDetail();
-                const target = detail?.turns.find(turn => turn.requestId === route.requestId)?.target;
-                const nodeId = target?.nodeId;
-                const canvas = ctx.canvasState.getWorkingCanvas() ?? ctx.canvasState.getCanvas();
-                if (!nodeId || !target || !ctx.canvasSession.isWritable() || !canvas?.document.nodes.some((node) => node.id === nodeId)) return null;
-                const hash = (canvas.nodeData[nodeId]?.modelContentVersion as { contentHash?: string } | undefined)?.contentHash;
-                // 明确重建 entry（不把回合快照里的 role/delivery 等内部字段送回浏览器请求）。
-                return {
-                  action: "modify",
-                  canvasId: target.canvasId,
-                  nodeId,
-                  ...(target.mode ? { mode: target.mode } : {}),
-                  ...(target.worldScope ? { worldScope: target.worldScope } : {}),
-                  ...(target.cameraId ? { cameraId: target.cameraId } : {}),
-                  ...(target.model ? { model: target.model } : {}),
-                  ...(target.reasoningEffort ? { reasoningEffort: target.reasoningEffort } : {}),
-                  ...(target.connectionId ? { connectionId: target.connectionId } : {}),
-                  roleId: target.role?.namespacedId ?? roleIdForTarget({ ...(target.mode ? { mode: target.mode } : {}), ...(target.worldScope ? { worldScope: target.worldScope } : {}) }),
-                  prompt: "",
-                  ...(hash ? { expectedContentHash: hash } : {})
-                };
-              }}
-              // 概览态让 runtime 视口避让侧栏宽度；卸载时释放（0）。聚焦态宽度由
-              // FocusWorkspace 统一计算（不重复占位）。
-              onWidthChange={(width) => {
-                if (ctx.canvasNavigation.getSnapshot().mode.type !== "overview") return;
-                ctx.canvasRuntime.setContentRect({ right: width ?? 0 });
-              }}
-              onClose={() => agentConversations.collapseDetail()}
-            />
-          );
+          if (route.type !== "agent-conversation") return null;
+          return <OpenNodeTerminal canvasId={canvasId} {...(route.nodeId ? { nodeId: route.nodeId } : {})} />;
         }
       };
       const disposeAgentConversation = ctx.canvasNavigation.registerPanel(agentConversationPanel);
@@ -518,6 +478,18 @@ export function taskExecutionExtension(options: { canvasId?: string } = {}): Plu
         syncSelection();
       });
 
+      const removeTerminalDockOverlay = ctx.slots.register("canvas.overlay", {
+        id: "agent-terminal-dock",
+        owner: TASK_EXECUTION_PLUGIN_ID,
+        priority: 80,
+        render: () => (
+          <AgentTerminalDock
+            canvasId={canvasId}
+            runtime={ctx.canvasRuntime}
+          />
+        )
+      });
+
       ctx.effect(
         () => () => {
           disposeExecution();
@@ -526,6 +498,8 @@ export function taskExecutionExtension(options: { canvasId?: string } = {}): Plu
           disposeDirectorExecution();
           disposeCameraExecution();
           disposeAgentConversation();
+          removeTerminalDockOverlay();
+          ctx.canvasRuntime.setContentRect({ right: 0 });
           traceDisposed = true;
           if (traceRetryTimer !== null) clearTimeout(traceRetryTimer);
           removeGenerationTraceMenu();

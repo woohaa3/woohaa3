@@ -73,6 +73,8 @@
 .world-camera-editor__labeled-select { display: flex; align-items: center; gap: 8px; }
 .world-camera-editor__labeled-select > span { white-space: nowrap; }
 .world-camera-editor__parameter-row .ui-select-input { width: auto; min-width: 88px; max-width: 160px; }
+.world-camera-editor__aspect-custom { display: flex; align-items: center; gap: 4px; }
+.world-camera-editor__aspect-custom input[type="number"] { width: 52px; }
 .world-camera-editor__separator { height: 22px; width: 1px; background: var(--app-web-border); }
 .world-camera-editor__framing { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .world-camera-editor__framing input[type="range"] { width: clamp(120px, 15vw, 220px); accent-color: var(--app-interaction-accent); }

@@ -954,7 +954,8 @@ it("参考图在提示词上方，助手、模型和 Variant 收在提示词下�
   const manage = toolbar.querySelector<HTMLButtonElement>(
     'button[aria-label="管理助手"]',
   )!;
-  expect(toolbar.querySelectorAll("button")).toHaveLength(5);
+  // 未选带推理档位的模型前不展示空的「默认参数」按钮，工具栏共 4 个按钮；选中 model-a 后再出现档位按钮。
+  expect(toolbar.querySelectorAll("button")).toHaveLength(4);
   expect(refresh.textContent).toBe("");
   expect(manage.textContent).toBe("");
   await act(async () => {

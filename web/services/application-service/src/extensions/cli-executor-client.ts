@@ -22,6 +22,8 @@ import type {
   TurnAdoptOutcome,
   TurnDrainOutcome,
   TurnError,
+  TerminalCreateParams,
+  TerminalPollParams,
   TurnListFilter,
   UnifiedExecutorClient,
   UnifiedTurnRunInput,
@@ -33,6 +35,15 @@ import type {
 export const CLI_IDENTITY_SCHEMA_VERSION = 2 as const;
 const MAX_JSONL_FRAME_BYTES = 8 * 1024 * 1024;
 const DEFAULT_RPC_TIMEOUT_MS = 10_000;
+/** `terminal.poll` 服务端挂起上限（terminal-v1）。 */
+export const TERMINAL_POLL_MAX_WAIT_MS = 15_000;
+const TERMINAL_POLL_TIMEOUT_SLACK_MS = 5_000;
+
+/** 长轮询超时必须盖过 `waitMs`，且不低于协议上限加余量。 */
+export function terminalPollTimeoutMs(waitMs: number | undefined, floorMs = DEFAULT_RPC_TIMEOUT_MS): number {
+  const wait = Number.isFinite(waitMs) ? Math.min(Math.max(0, Math.floor(waitMs!)), TERMINAL_POLL_MAX_WAIT_MS) : 0;
+  return Math.max(floorMs, wait + TERMINAL_POLL_TIMEOUT_SLACK_MS);
+}
 
 export type CliDaemonIdentityV2 = {
   schemaVersion: 2;
@@ -515,6 +526,99 @@ function buildTurnRunParams(input: UnifiedTurnRunInput): Record<string, unknown>
   return params;
 }
 
+function stripUndefined(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => stripUndefined(item));
+  if (!value || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (item !== undefined) out[key] = stripUndefined(item);
+  }
+  return out;
+}
+
+function clampPollWait(waitMs: number | undefined): number {
+  if (typeof waitMs !== "number" || !Number.isFinite(waitMs)) return 0;
+  return Math.min(Math.max(0, Math.floor(waitMs)), TERMINAL_POLL_MAX_WAIT_MS);
+}
+
+function pickString(record: Record<string, unknown>, ...keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string") return value;
+  }
+  return undefined;
+}
+
+function pickNumber(record: Record<string, unknown>, ...keys: string[]): number | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+  }
+  return undefined;
+}
+
+function normalizeTerminalStatus(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const state = pickString(raw, "state");
+  if (!state) return null;
+  return {
+    state,
+    ...(pickString(raw, "kind") !== undefined ? { kind: pickString(raw, "kind") } : raw.kind === null ? { kind: null } : {}),
+    ...(pickNumber(raw, "progress") !== undefined ? { progress: pickNumber(raw, "progress") } : {}),
+    ...(pickString(raw, "app") !== undefined ? { app: pickString(raw, "app") } : {}),
+    ...(pickString(raw, "title") !== undefined ? { title: pickString(raw, "title") } : {}),
+    ...(pickString(raw, "msg") !== undefined ? { msg: pickString(raw, "msg") } : {}),
+    ...(pickString(raw, "updatedAt", "updated_at") !== undefined ? { updatedAt: pickString(raw, "updatedAt", "updated_at") } : {})
+  };
+}
+
+/** 把 daemon 的 camelCase / snake_case 会话快照收成契约字段。 */
+export function normalizeTerminalSession(value: unknown): Record<string, unknown> {
+  const raw = (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+  const status = normalizeTerminalStatus(raw.status);
+  const model = pickString(raw, "model");
+  return {
+    sessionId: pickString(raw, "sessionId", "session_id") ?? "",
+    toolId: pickString(raw, "toolId", "tool_id") ?? "",
+    title: pickString(raw, "title") ?? "",
+    state: pickString(raw, "state") ?? "live",
+    status,
+    cols: pickNumber(raw, "cols") ?? 0,
+    rows: pickNumber(raw, "rows") ?? 0,
+    pid: pickNumber(raw, "pid") ?? null,
+    exitCode: pickNumber(raw, "exitCode", "exit_code") ?? null,
+    canvasId: pickString(raw, "canvasId", "canvas_id") ?? null,
+    serviceConnectionId: pickString(raw, "serviceConnectionId", "service_connection_id") ?? null,
+    model: model ?? null,
+    createdAt: pickString(raw, "createdAt", "created_at") ?? ""
+  };
+}
+
+export function normalizeTerminalPoll(value: unknown): Record<string, unknown> {
+  const raw = (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+  const chunks = Array.isArray(raw.chunks)
+    ? raw.chunks.map((item) => {
+        const entry = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+        return {
+          seq: pickNumber(entry, "seq") ?? 0,
+          dataBase64: pickString(entry, "dataBase64", "data_base64") ?? ""
+        };
+      })
+    : [];
+  return {
+    sessionId: pickString(raw, "sessionId", "session_id") ?? "",
+    ...(pickString(raw, "firstPaintBase64", "first_paint_base64") !== undefined
+      ? { firstPaintBase64: pickString(raw, "firstPaintBase64", "first_paint_base64") }
+      : {}),
+    chunks,
+    nextCursor: pickNumber(raw, "nextCursor", "next_cursor") ?? 0,
+    state: pickString(raw, "state") ?? "live",
+    status: normalizeTerminalStatus(raw.status),
+    exitCode: pickNumber(raw, "exitCode", "exit_code") ?? null
+  };
+}
+
 class CliSocketClient implements UnifiedExecutorClient {
   readonly backend = "cli" as const;
   private nextId = 1;
@@ -543,7 +647,7 @@ class CliSocketClient implements UnifiedExecutorClient {
     };
   }
 
-  private sendJsonRpc(method: string, params?: unknown): Promise<unknown> {
+  private sendJsonRpc(method: string, params?: unknown, timeoutOverrideMs?: number): Promise<unknown> {
     const id = this.nextId++;
     if (this.options.rpcRequest) {
       const endpoint = this.options.socketPath && this.options.token && this.options.workspaceKey
@@ -566,7 +670,7 @@ class CliSocketClient implements UnifiedExecutorClient {
     }
 
     const endpoint = this.resolveEndpoint();
-    const timeoutMs = this.options.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
+    const timeoutMs = timeoutOverrideMs ?? this.options.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
     const envelope: CliJsonRpcRequest = {
       jsonrpc: "2.0",
       id,
@@ -912,6 +1016,58 @@ class CliSocketClient implements UnifiedExecutorClient {
 
   pkgRpc<T = unknown>(method: PkgRpcMethod | string, params?: unknown): Promise<T> {
     return this.call<T>(method, params === undefined ? {} : params);
+  }
+
+  terminalCreate(params: TerminalCreateParams): Promise<Record<string, unknown>> {
+    return this.call<Record<string, unknown>>("terminal.create", stripUndefined(params)).then(normalizeTerminalSession);
+  }
+
+  async terminalList(params?: { includeFinished?: boolean }): Promise<{ sessions: Record<string, unknown>[] }> {
+    const raw = await this.call<Record<string, unknown>>("terminal.list", stripUndefined(params ?? {}));
+    const sessions = Array.isArray(raw?.sessions) ? raw.sessions.map((item) => normalizeTerminalSession(item)) : [];
+    return { sessions };
+  }
+
+  async terminalGet(params: { sessionId: string; screenLines?: number }): Promise<Record<string, unknown>> {
+    const raw = await this.call<Record<string, unknown>>("terminal.get", stripUndefined(params));
+    const session = raw?.session !== undefined ? normalizeTerminalSession(raw.session) : undefined;
+    return {
+      ...raw,
+      ...(session ? { session } : {})
+    };
+  }
+
+  terminalPoll(params: TerminalPollParams): Promise<Record<string, unknown>> {
+    const waitMs = clampPollWait(params.waitMs);
+    return this.sendJsonRpc(
+      "terminal.poll",
+      stripUndefined({ ...params, waitMs }),
+      terminalPollTimeoutMs(waitMs, this.options.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS)
+    ).then((raw) => normalizeTerminalPoll(raw));
+  }
+
+  terminalInput(params: { sessionId: string; dataBase64?: string; text?: string }): Promise<{ ok: true }> {
+    return this.call<{ ok: true }>("terminal.input", stripUndefined(params));
+  }
+
+  terminalResize(params: { sessionId: string; cols: number; rows: number }): Promise<Record<string, unknown>> {
+    return this.call<Record<string, unknown>>("terminal.resize", params);
+  }
+
+  terminalInterrupt(params: { sessionId: string }): Promise<Record<string, unknown>> {
+    return this.call<Record<string, unknown>>("terminal.interrupt", params);
+  }
+
+  terminalKill(params: { sessionId: string }): Promise<Record<string, unknown>> {
+    return this.call<Record<string, unknown>>("terminal.kill", params);
+  }
+
+  terminalSendContext(params: { sessionId: string; text: string; submit?: boolean }): Promise<{ ok: true }> {
+    return this.call<{ ok: true }>("terminal.sendContext", stripUndefined(params));
+  }
+
+  pkgCatalogProbe(params?: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.call<Record<string, unknown>>("pkg.catalogProbe", params ?? {});
   }
 }
 

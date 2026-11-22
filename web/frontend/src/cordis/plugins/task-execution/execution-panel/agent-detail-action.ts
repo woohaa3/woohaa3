@@ -8,7 +8,7 @@
  * 入口与阶段/错误/结果摘要一同可见，不能只靠颜色或 hover；`strong` 表示运行/终态时提升为
  * 清楚的带文字动作，`low` 表示 idle 时有既往会话时的低强调入口。
  */
-import type { ConversationTurnStatus } from "@woohaa3/contracts";
+import type { AgentTerminalStatus, ConversationTurnStatus } from "@woohaa3/contracts";
 
 /** 生成面板投影的入口状态：权威回合状态加上「尚无回合」的 idle。 */
 export type AgentDetailStatus = ConversationTurnStatus | "idle";
@@ -54,5 +54,26 @@ export function resolveAgentDetailAction(input: {
       return { label: "查看已执行内容", summary: "已停止，已提交内容保留", emphasis: "strong" };
     default:
       return null;
+  }
+}
+
+/**
+ * 复刻 `resolveAgentDetailAction` 的单按钮交互：把执行状态与展开过程面板合并为
+ * 执行面板里的同一个详情按钮，面向创作者不暴露「终端」术语。
+ */
+export function resolveTerminalDetailAction(
+  status: AgentTerminalStatus | null | undefined,
+): AgentDetailAction {
+  switch (status?.state) {
+    case "working":
+      return { label: "查看执行过程", summary: "执行中", emphasis: "strong" };
+    case "blocked":
+      return { label: "需确认 · 查看详情", summary: "等待确认", emphasis: "strong" };
+    case "error":
+      return { label: "查看原因与过程", summary: "执行失败", emphasis: "strong" };
+    case "done":
+      return { label: "查看过程与结果", summary: "已完成", emphasis: "strong" };
+    default:
+      return { label: "查看过程与结果", summary: "查看执行详情", emphasis: "low" };
   }
 }

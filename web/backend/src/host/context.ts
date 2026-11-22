@@ -112,6 +112,8 @@ export type ApplicationModule = {
   sourceRegistry: CanvasSourceRegistry;
   /** 插件管理里的站点开关与扩展层的衔接。 */
   siteGate: SiteGate;
+  /** 宿主共享的 Agent 角色注册表（standard-agent-roles 等插件注册的规范与工具集）。 */
+  agentRoles: import("@woohaa3/application-service").AgentRoleRegistry;
   /** 本次启动的安全模式（change: 2026-10-21-harden-extension-fault-isolation，D7）；正常启动为 null。 */
   safeMode: import("@woohaa3/contracts").HostSafeModeView | null;
 };

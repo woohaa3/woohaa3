@@ -8,6 +8,7 @@ import {
   defaultIsometricCameraRotation,
   isWorldCameraIsometricRotation,
   withWorldCameraAspect,
+  withWorldCameraAspectSize,
   withWorldCameraBinding,
   withWorldCameraFraming,
   withWorldCameraProjectionKind,
@@ -104,7 +105,23 @@ describe("world camera UI contract", () => {
     expect(worldCameraSettingsEqual(bound, withWorldCameraBinding(square, "instance-a"))).toBe(true);
     expect(bound.boundInstanceId).toBe("instance-a");
     expect(withWorldCameraBinding(bound, null).boundInstanceId).toBeNull();
-    expect(WORLD_CAMERA_ASPECT_PRESETS).toHaveLength(4);
+    expect(WORLD_CAMERA_ASPECT_PRESETS).toHaveLength(14);
+    expect(WORLD_CAMERA_ASPECT_PRESETS.map(preset => preset.id)).toEqual([
+      "16:9", "3:2", "4:3", "5:4", "1:1", "4:5", "3:4", "2:3", "9:16", "21:9", "4:1", "8:1", "1:4", "1:8"
+    ]);
+  });
+
+  it("keeps arbitrary custom sizes and reports ratios outside the shortcut list as custom", () => {
+    const base = worldCameraUiSettingsOf(createDefaultWorldCameraData("camera-1", "settings-1", { u: 0, v: 0 }));
+    const ultrawide = withWorldCameraAspect(base, "21:9");
+    expect(worldCameraAspectPresetId(ultrawide)).toBe("21:9");
+    expect(ultrawide.aspect).toEqual({ width: 21, height: 9 });
+
+    const custom = withWorldCameraAspectSize(base, 1200, 500);
+    expect(custom.aspect).toEqual({ width: 1200, height: 500 });
+    expect(worldCameraAspectPresetId(custom)).toBe("custom");
+    expect(withWorldCameraAspectSize(custom, 0, 500)).toBe(custom);
+    expect(withWorldCameraAspectSize(custom, 1200, Number.NaN)).toBe(custom);
   });
 
   it("accepts the created card and camera payload through the shared reducer", () => {

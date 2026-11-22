@@ -10,7 +10,11 @@
  * 共享定义只描述身份、适配器与部署配置读取；进程/协议实现在后端 `src/backend/`。
  * 线上默认 release 不安装本扩展（design D9）。
  */
-import type { AgentConnectionAuthMode, AgentConnectionRunCategory } from "@woohaa3/contracts";
+import type {
+  AgentCatalogToolId,
+  AgentConnectionAuthMode,
+  AgentConnectionRunCategory,
+} from "@woohaa3/contracts";
 
 export const LOCAL_AGENT_PLUGIN_ID = "local-agent";
 
@@ -21,6 +25,76 @@ export const LOCAL_AGENT_PUBLIC_BASE_PATH = "/api/local-agent";
 export const LOCAL_AGENT_CONNECTION_PROVIDER_ID = "local-agent";
 
 export type LocalAgentAdapterId = "codex-appserver" | "opencode-server" | "codebuddy-server";
+
+/** 终端能力中心目录元信息描述项（对齐 2026-11-21-unified-embedded-agent-terminal-and-hub）。 */
+export type LocalAgentTerminalToolDescriptor = {
+  toolId: Exclude<AgentCatalogToolId, "custom">;
+  label: string;
+  iconKey: string;
+  description: string;
+};
+
+/** 覆盖能力中心内置终端工具的元信息列表。 */
+export const LOCAL_AGENT_TERMINAL_TOOLS: readonly LocalAgentTerminalToolDescriptor[] = [
+  {
+    toolId: "codex",
+    label: "ChatGPT / Codex",
+    iconKey: "chatgpt",
+    description: "OpenAI Codex 官方命令行工具，支持代码编写与上下文操作",
+  },
+  {
+    toolId: "claude",
+    label: "Claude Code",
+    iconKey: "claude",
+    description: "Anthropic Claude Code 官方命令行工具",
+  },
+  {
+    toolId: "agy",
+    label: "Antigravity",
+    iconKey: "agy",
+    description: "Google Antigravity 智能体终端",
+  },
+  {
+    toolId: "opencode",
+    label: "OpenCode",
+    iconKey: "opencode",
+    description: "开源终端 AI 助手，支持丰富协议与本地模型",
+  },
+  {
+    toolId: "codebuddy",
+    label: "CodeBuddy",
+    iconKey: "codebuddy",
+    description: "腾讯混元 CodeBuddy 智能命令行",
+  },
+  {
+    toolId: "dsh-tui",
+    label: "DeepSeek TUI",
+    iconKey: "dsh-tui",
+    description: "DeepSeek TUI 命令行智能体",
+  },
+] as const;
+
+export function findLocalAgentTerminalTool(
+  toolId: string,
+): LocalAgentTerminalToolDescriptor | undefined {
+  return LOCAL_AGENT_TERMINAL_TOOLS.find((tool) => tool.toolId === toolId);
+}
+
+/** 将本机适配器 ID 映射为对应的内置嵌入式终端工具标识。 */
+export function localAgentTerminalToolForAdapter(
+  adapterId: string,
+): Exclude<AgentCatalogToolId, "custom"> | null {
+  switch (adapterId) {
+    case "codex-appserver":
+      return "codex";
+    case "opencode-server":
+      return "opencode";
+    case "codebuddy-server":
+      return "codebuddy";
+    default:
+      return null;
+  }
+}
 
 export type LocalAgentAdapterDescriptor = {
   adapterId: LocalAgentAdapterId;

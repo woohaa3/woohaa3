@@ -82,6 +82,10 @@ export function routeFor(pathname) {
   // 宿主 Agent 会话/回合（change: 2026-10-12-add-agent-conversation-panel）：由 Application Service
   // 承载（owner+canvas 隔离）；浏览器只读会话/事件与 MCP 真实发现，不接触 provider token。
   if (pathname === "/api/agent-conversations" || pathname.startsWith("/api/agent-conversations/")) return "application";
+  // 统一 Herdr 嵌入式终端与 AI 能力中心目录（change: 2026-11-21-unified-embedded-agent-terminal-and-hub）：
+  // HTTP 控制面与 `/api/agent-terminals/:sessionId/ws` WebSocket 桥均由 Application Service 承载。
+  if (pathname === "/api/agent-terminals" || pathname.startsWith("/api/agent-terminals/")) return "application";
+  if (pathname === "/api/agent-catalog" || pathname.startsWith("/api/agent-catalog/")) return "application";
   if (pathname === "/api/application" || pathname.startsWith("/api/application/")) return "application";
   // 全局任务监控（宿主内置，无需 task-monitor 扩展）：snapshot/detail 由任务服务组合根提供。
   if (pathname === "/api/task-inspection" || pathname.startsWith("/api/task-inspection/")) return "application";
@@ -141,14 +145,24 @@ export function createIngress(options) {
   const upgrade = (req, socket, head) => {
     const logical = logicalOf(safePathname(req.url));
     const route = logical === null ? "none" : routeFor(logical);
-    // 只有画布同步走 WebSocket upgrade。
-    if (route !== "canvas") return false;
-    const target = options.targets.canvas;
-    if (!target) {
-      rejectUpgrade(socket, 503, "Service Unavailable");
-      return true;
+    // 画布同步与嵌入式 Agent 终端走 WebSocket upgrade；其余（如 Vite HMR）原样放行。
+    if (route === "canvas") {
+      const target = options.targets.canvas;
+      if (!target) {
+        rejectUpgrade(socket, 503, "Service Unavailable");
+        return true;
+      }
+      return proxyUpgrade(req, socket, head, target, log);
     }
-    return proxyUpgrade(req, socket, head, target, log);
+    if (route === "application" && logical && /^\/api\/agent-terminals\/[^/]+\/ws$/.test(logical)) {
+      const target = options.targets.application;
+      if (!target) {
+        rejectUpgrade(socket, 503, "Service Unavailable");
+        return true;
+      }
+      return proxyUpgrade(req, socket, head, target, log);
+    }
+    return false;
   };
 
   const health = async () => ({

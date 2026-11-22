@@ -9,6 +9,10 @@ import type {
   AgentConnectionAuthMode,
   AgentConnectionRunCategory,
 } from "@woohaa3/contracts";
+import {
+  type AgentCatalogToolId,
+  recommendedToolForWireApi,
+} from "@woohaa3/contracts";
 
 export const SDK_AGENT_PLUGIN_ID = "sdk-agent";
 
@@ -158,6 +162,42 @@ export function sdkEngineForAdapter(adapterId: string): {
       return { apiType: "gemini", engine: "gemini-agent-adk", version: "2.3.0" };
     default: return null;
   }
+}
+
+/**
+ * 根据适配器返回官方默认推荐的最强终端 CLI
+ * （对齐 2026-11-21-unified-embedded-agent-terminal-and-hub 语义：
+ *  openai-responses / codex-agent-sdk → codex,
+ *  anthropic-messages / claude-agent-sdk → claude,
+ *  compat-chat → opencode）。
+ */
+export function recommendedTerminalToolForAdapter(
+  adapterId: string,
+): Exclude<AgentCatalogToolId, "custom"> | null {
+  switch (adapterId) {
+    case "openai-responses":
+    case "codex-agent-sdk":
+      return recommendedToolForWireApi("openai-responses");
+    case "anthropic-messages":
+    case "claude-agent-sdk":
+      return recommendedToolForWireApi("anthropic-messages");
+    case "compat-chat":
+      return recommendedToolForWireApi("chat-completions");
+    default:
+      return null;
+  }
+}
+
+/**
+ * 根据服务地址推导默认兼容协议（极简表单主路径）。
+ */
+export function inferSdkAdapterFromUrl(rawUrl: string): SdkAgentAdapterId | null {
+  const url = rawUrl.trim().toLowerCase();
+  if (!url || url === "https://" || url === "http://") return null;
+  if (url.includes("anthropic.com")) return "anthropic-messages";
+  if (url.includes("generativelanguage.googleapis.com")) return "gemini-agent-adk";
+  if (url.includes("/responses")) return "openai-responses";
+  return "compat-chat";
 }
 
 /** 是否使用基于 woohaa3-cli 的执行器后端（硬切换后恒为 true）。 */

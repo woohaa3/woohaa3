@@ -8,11 +8,12 @@ import http from "node:http";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBackendService } from "../src/composition.js";
 
 const dirs: string[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -135,6 +136,97 @@ describe("Provider 密钥在自己的配置段里", () => {
 
       expect((await writeSettings(app.base, { "providers.runninghub.apiKey": null })).status).toBe(200);
       await waitFor(async () => !(await catalogModelKeys(app.base)).includes("runninghub:api/seedream-v5-pro"));
+    } finally {
+      await app.close();
+    }
+  }, 30_000);
+
+  it("RunningHub Key 从国内站切换为国际站时热重载目录、模型修订与 LLM 端点", async () => {
+    const realFetch = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith("http://127.0.0.1:") || url.startsWith("http://localhost:")) {
+        return realFetch(input, init);
+      }
+      const key = new Headers(init?.headers).get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+      if (url.endsWith("/openapi/v2/media/upload/binary")) {
+        if (key === "rh-cn-key") {
+          return url.includes("www.runninghub.cn")
+            ? Response.json({ code: 1, msg: "file is required" })
+            : Response.json({ code: 1, msg: "ApiKey verification failed: API Key不存在" });
+        }
+        if (key === "rh-ai-key") {
+          // 模拟真实故障：国际站 Key 两站上传均返回 file is required，或国际站上传超时仅国内站成功
+          return url.includes("www.runninghub.cn")
+            ? Response.json({ code: 1, msg: "file is required" })
+            : Promise.reject(new Error("timeout"));
+        }
+      }
+      if (url.endsWith("/uc/openapi/accountStatus")) {
+        return Response.json({
+          code: 0,
+          data: {
+            currency: key === "rh-ai-key" ? "USD" : "CNY",
+            apiType: "SHARED",
+            remainMoney: "10",
+            remainCoins: "100"
+          }
+        });
+      }
+      return Response.json({});
+    });
+
+    const app = await boot();
+    try {
+      expect((await writeSettings(app.base, { "providers.runninghub.apiKey": "rh-cn-key" })).status).toBe(200);
+      const cnCatalog = (await (await fetch(`${app.base}/api/pptask/catalog`)).json()) as {
+        catalogRevision?: number;
+        models?: Array<{ modelKey: string }>;
+      };
+      const cnKeys = (cnCatalog.models ?? []).map((model) => model.modelKey);
+      expect(cnKeys).toContain("runninghub:api/seedream-v5-pro");
+      expect(cnKeys).not.toContain("runninghub:api/rhart-image-n-pro");
+
+      const cnConnections = (await (await fetch(`${app.base}/api/agent-conversations/service-connections`)).json()) as {
+        connections?: Array<{
+          serviceConnectionId: string;
+          bindings?: Array<{ consumer: string; consumerId: string }>;
+          endpoints?: Array<{ protocol: string; baseUrl: string }>;
+        }>;
+      };
+      const cnRh = cnConnections.connections?.find((item) =>
+        item.bindings?.some((binding) => binding.consumer === "provider" && binding.consumerId === "runninghub")
+      );
+      expect(cnRh?.endpoints?.find((ep) => ep.protocol === "chat-completions")?.baseUrl).toBe("https://llm.runninghub.cn/v1");
+
+      // 热切换为国际站 USD Key：无需重启进程，图像目录与文字端点立即切到国际站。
+      expect((await writeSettings(app.base, { "providers.runninghub.apiKey": "rh-ai-key" })).status).toBe(200);
+      const aiCatalog = (await (await fetch(`${app.base}/api/pptask/catalog`)).json()) as {
+        catalogRevision?: number;
+        models?: Array<{ modelKey: string }>;
+      };
+      const aiKeys = (aiCatalog.models ?? []).map((model) => model.modelKey);
+      expect(aiKeys).toContain("runninghub:api/rhart-image-n-pro");
+      expect(aiCatalog.catalogRevision ?? 0).toBeGreaterThan(cnCatalog.catalogRevision ?? 0);
+
+      const genModels = (await (await fetch(`${app.base}/api/generation-models`)).json()) as {
+        catalogRevision?: number;
+        models?: Array<{ modelKey: string; executable: boolean }>;
+      };
+      expect(genModels.catalogRevision ?? 0).toBe(aiCatalog.catalogRevision);
+      expect(genModels.models?.find((m) => m.modelKey === "runninghub:api/rhart-image-n-pro")).toMatchObject({ executable: true });
+
+      const aiConnections = (await (await fetch(`${app.base}/api/agent-conversations/service-connections`)).json()) as {
+        connections?: Array<{
+          serviceConnectionId: string;
+          bindings?: Array<{ consumer: string; consumerId: string }>;
+          endpoints?: Array<{ protocol: string; baseUrl: string }>;
+        }>;
+      };
+      const aiRh = aiConnections.connections?.find((item) =>
+        item.bindings?.some((binding) => binding.consumer === "provider" && binding.consumerId === "runninghub")
+      );
+      expect(aiRh?.endpoints?.find((ep) => ep.protocol === "chat-completions")?.baseUrl).toBe("https://llm.runninghub.ai/v1");
     } finally {
       await app.close();
     }

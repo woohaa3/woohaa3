@@ -116,6 +116,44 @@ const WRONG_REGION_MESSAGES = [
   "Invalid API Key"
 ];
 
+function regionFromCurrency(currency: unknown): RunningHubRegion | undefined {
+  if (typeof currency !== "string") return undefined;
+  const normalized = currency.trim().toUpperCase();
+  if (normalized === "USD") return "ai";
+  if (normalized === "CNY" || normalized === "RMB") return "cn";
+  return undefined;
+}
+
+async function detectCurrencyRegion(
+  candidates: readonly RunningHubRegionProbe[],
+  apiKey: string,
+  fetchImpl: typeof globalThis.fetch,
+  timeoutMs: number
+): Promise<RunningHubRegion | undefined> {
+  for (const probe of candidates) {
+    try {
+      const response = await fetchImpl(runningHubAccountStatusURL(probe.region), {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json",
+          authorization: `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({ apikey: apiKey }),
+        signal: AbortSignal.timeout(timeoutMs)
+      });
+      if (!response.ok) continue;
+      const payload: unknown = await response.json().catch(() => null);
+      if (!isRecord(payload) || numericCode(payload.code) !== 0 || !isRecord(payload.data)) continue;
+      const region = regionFromCurrency(payload.data.currency);
+      if (region) return region;
+    } catch {
+      // ignore and try remaining candidate
+    }
+  }
+  return undefined;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -210,10 +248,13 @@ async function probeRunningHubRegion(
 /**
  * 用同一把 Key 并行探测两个站，返回唯一可确认的区域。
  *
- * - 唯一 success：区域确定，上传鉴权路径接受该 Key。
- * - 唯一 present-but-rejected：区域确定但 Key 被上传能力拒绝（例如免费 Key 不支持）。
+ * - 唯一 success 且对端返回 wrong-region：区域确定，上传鉴权路径接受该 Key。
+ * - 唯一 present-but-rejected 且对端返回 wrong-region：区域确定但 Key 被上传能力拒绝。
+ * - 两站同时接受或一侧返回 unknown（瞬时失败/超时）而另一侧接受：上传探测不足以单独定站
+ *   （实测国际站 Shared Key 也会通过国内站 `/media/upload/binary` 鉴权）；此时追查账户
+ *   `/uc/openapi/accountStatus` 的计价币种（USD → 国际站，CNY → 国内站）辅助判别。
  * - 两个 wrong-region：Key 无效。
- * - 其余：无法确认（网络、歧义或未知业务码），调用方保留旧值或回退国际站。
+ * - 其余：无法确认（网络、歧义或未知业务码），调用方不持久化区域并按默认策略处理。
  */
 export async function detectRunningHubRegion(options: {
   apiKey: string;
@@ -230,23 +271,39 @@ export async function detectRunningHubRegion(options: {
     RUNNINGHUB_REGIONS.map((region) => probeRunningHubRegion(region, apiKey, fetchImpl, timeoutMs))
   );
 
+  const wrong = probes.filter((probe) => probe.outcome === "wrong-region");
   const successful = probes.filter((probe) => probe.outcome === "success");
-  if (successful.length === 1) {
+  const rejected = probes.filter((probe) => probe.outcome === "present-but-rejected");
+
+  if (successful.length === 1 && wrong.length === probes.length - 1) {
     return { ok: true, region: successful[0]!.region, accountState: "ready", probes };
   }
-  if (successful.length > 1) {
-    return { ok: false, reason: "ambiguous", message: "RunningHub API Key 同时匹配国际站与国内站", probes };
-  }
-
-  const rejected = probes.filter((probe) => probe.outcome === "present-but-rejected");
-  if (rejected.length === 1) {
+  if (rejected.length === 1 && wrong.length === probes.length - 1) {
     return { ok: true, region: rejected[0]!.region, accountState: "rejected", probes };
   }
-  if (rejected.length > 1) {
-    return { ok: false, reason: "ambiguous", message: "RunningHub API Key 在两个站点都存在但均被拒绝", probes };
+
+  const positive = [...successful, ...rejected];
+  if (positive.length > 0) {
+    const resolvedRegion = await detectCurrencyRegion(positive, apiKey, fetchImpl, timeoutMs);
+    if (resolvedRegion) {
+      const targetProbe = probes.find((probe) => probe.region === resolvedRegion);
+      const accountState = targetProbe?.outcome === "present-but-rejected" ? "rejected" : "ready";
+      return { ok: true, region: resolvedRegion, accountState, probes };
+    }
+    if (successful.length > 1) {
+      return { ok: false, reason: "ambiguous", message: "RunningHub API Key 同时匹配国际站与国内站", probes };
+    }
+    if (rejected.length > 1 || (successful.length > 0 && rejected.length > 0)) {
+      return { ok: false, reason: "ambiguous", message: "RunningHub API Key 在两个站点都存在但均被拒绝", probes };
+    }
+    return {
+      ok: false,
+      reason: "unreachable",
+      message: "无法确认 RunningHub API Key 的站点区域（网络不可达或上游异常）",
+      probes
+    };
   }
 
-  const wrong = probes.filter((probe) => probe.outcome === "wrong-region");
   if (wrong.length === probes.length) {
     return {
       ok: false,

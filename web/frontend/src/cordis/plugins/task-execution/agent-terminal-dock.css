@@ -1,0 +1,131 @@
+/**
+ * 统一嵌入式终端工作台样式（change: 2026-11-21-unified-embedded-agent-terminal-and-hub）。
+ *
+ * 遵循 DESIGN.md 暖白/苍绿创作工作台风格：
+ * 默认宽度 480px，支持 360px–820px 左边缘拖拽调整；
+ * 活跃会话复用 EmbeddedAgentTerminal 单条顶栏（无嵌套双顶栏、无多余内边距圆角）。
+ */
+
+.agent-terminal-dock {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  background: var(--app-web-surface, #ffffff);
+  border-left: 1px solid var(--app-web-border, #e2e8e4);
+  color: var(--app-web-text-primary, #30443a);
+  box-shadow: -4px 0 16px rgba(45, 66, 57, 0.06);
+  font-family: inherit;
+  user-select: none;
+}
+
+/* 左边缘拖拽调整把手 */
+.agent-terminal-dock__resize-handle {
+  position: absolute;
+  top: 0;
+  left: -4px;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  z-index: 10;
+  transition: background-color 0.15s ease;
+}
+
+.agent-terminal-dock__resize-handle:hover,
+.agent-terminal-dock__resize-handle.is-dragging {
+  background-color: var(--app-interaction-accent, #16846c);
+}
+
+/* 仅空态时渲染的单行顶栏（与 .agent-terminal__bar 对齐 42px 高度） */
+.agent-terminal-dock__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 42px;
+  min-height: 42px;
+  padding: 0 10px 0 12px;
+  border-bottom: 1px solid var(--app-web-border, #e2e8e4);
+  background: var(--app-web-subtle, #f6f8f6);
+}
+
+.agent-terminal-dock__heading {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--app-web-text-primary, #30443a);
+}
+
+.agent-terminal-dock__heading-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-terminal-dock__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.agent-terminal-dock__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--app-web-text-primary, #30443a);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.agent-terminal-dock__btn:hover:not(:disabled) {
+  background: var(--app-interaction-accent-soft, #d6ece2);
+  color: var(--app-interaction-accent, #16846c);
+}
+
+/* 终端主体视图：与右侧抽屉平齐，去掉独立卡片边框和圆角 */
+.agent-terminal-dock__body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--app-web-surface, #ffffff);
+}
+
+.agent-terminal-dock__body > .agent-terminal {
+  flex: 1;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+
+/* 空状态 */
+.agent-terminal-dock__empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  color: var(--app-web-text-muted, #849188);
+}
+
+.agent-terminal-dock__empty-text {
+  font-size: 13px;
+  margin: 0;
+}

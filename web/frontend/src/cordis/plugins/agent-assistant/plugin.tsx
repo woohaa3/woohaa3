@@ -27,6 +27,7 @@ export function agentAssistantExtension(): Plugin.Function<void> {
     const remote = ctx.get("settingsRemote" as never) as SettingsRemote | undefined;
     const settingsStore = remote ? createBackendSettingsStore({
       fetchSnapshot: () => remote.fetchSnapshot(),
+      ...(remote.test ? { test: (values) => remote.test!(values) } : {}),
       async write(values) {
         const result = await remote.write(values);
         if (result.ok) {

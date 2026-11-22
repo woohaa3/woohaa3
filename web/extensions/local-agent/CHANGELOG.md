@@ -19,3 +19,7 @@
 ## 0.2.1
 
 - 2026-11-21 `0.2.1`（上一版 `0.2.0`）：fix(backend): wire agent runtime env into runtime-components and normalize cli availability status
+
+## 0.2.2
+
+- 2026-11-21 `0.2.2`（上一版 `0.2.1`）：对齐嵌入式终端目录与快捷动作

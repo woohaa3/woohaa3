@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
-import type { AgentCatalogResponse, AgentConnectionView } from "@woohaa3/contracts";
-import { agentDirectory, cacheAgentDirectoryReads, preloadAgentDirectory } from "./agent-directory.js";
+import type { AgentCatalogResponse, AgentConnectionView, AgentTerminalCatalogSnapshot } from "@woohaa3/contracts";
+import { encodeTerminalConnectionId } from "@woohaa3/contracts";
+import { agentDirectory, cacheAgentDirectoryReads, preloadAgentDirectory, projectAgentCatalogConnections } from "./agent-directory.js";
 
 const connection = { connectionId: "one", adapterId: "adapter", name: "助手", models: [] } as unknown as AgentConnectionView;
 const catalog = { models: [], capabilities: { targets: ["canvas-group"], tools: true } } as unknown as AgentCatalogResponse;
@@ -114,6 +115,78 @@ it("waits for a ready canvas and known identity, warms once, and unsubscribes on
   expect(raw.listConnections).toHaveBeenCalledTimes(1);
   stop();
   expect(userListeners.size + sessionListeners.size).toBe(0);
+});
+
+it("projects only enabled authenticated catalog tools, strips all legacy local-agent/sdk-agent connections, and ignores a missing fetch", async () => {
+  const legacyCodex = {
+    ...connection,
+    connectionId: "legacy-codex",
+    adapterId: "codex-appserver",
+    extensionId: "local-agent",
+    name: "本地 ChatGPT",
+  } as AgentConnectionView;
+  const legacyOpenCode = {
+    ...connection,
+    connectionId: "legacy-opencode",
+    adapterId: "opencode-server",
+    extensionId: "local-agent",
+    name: "本地 OpenCode",
+  } as AgentConnectionView;
+  const legacySdk = {
+    ...connection,
+    connectionId: "legacy-sdk",
+    adapterId: "compat-chat",
+    extensionId: "sdk-agent",
+    name: "旧中转站",
+  } as AgentConnectionView;
+  const listConnections = vi.fn(async () => ({ ok: true as const, value: [legacyCodex, legacyOpenCode, legacySdk, connection] }));
+  const service = cacheAgentDirectoryReads({ listConnections, catalog: async () => ({ ok: true, value: catalog }) }, () => "catalog-space");
+  const store = agentDirectory(service, "catalog-space");
+  await store.load();
+  expect(store.getSnapshot().connections.map((item) => item.connectionId)).toEqual(["legacy-codex", "legacy-opencode", "legacy-sdk", "one"]);
+
+  const snapshot = {
+    tools: [
+      { toolId: "codex", label: "Codex", enabled: true, installable: true, binarySource: "managed", binaryPath: "/bin/codex", version: "1", authDetected: true, supportsProviderInjection: true, installState: "installed" },
+      { toolId: "opencode", label: "OpenCode", enabled: true, installable: true, binarySource: "local", binaryPath: "/bin/opencode", version: "2", authDetected: false, supportsProviderInjection: true, installState: "installed" },
+      { toolId: "claude", label: "Claude", enabled: false, installable: true, binarySource: "managed", binaryPath: "/bin/claude", version: "1", authDetected: true, supportsProviderInjection: true, installState: "installed" },
+    ],
+    customTools: [{ toolId: "custom", id: "my-cli", label: "我的工具", enabled: true, installable: false, binarySource: "local", binaryPath: "/bin/my", version: null, authDetected: false, supportsProviderInjection: false, customCommand: ["my-cli"], installState: "idle" }],
+    providerRecommendations: [{
+      serviceConnectionId: "svc-1", name: "OpenAI", llmModels: ["gpt"], defaultModel: "gpt", wireApi: "openai-responses",
+      recommendedToolId: "codex", overrideToolId: null, effectiveToolId: "codex", toolReady: false, canOneClickInstall: true, credentialConfigured: true,
+    }],
+    activeSessions: [],
+    runtimeAvailable: true,
+    observedAt: "2026-11-22T00:00:00Z",
+  } as AgentTerminalCatalogSnapshot;
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, text: async () => JSON.stringify(snapshot) })));
+  await store.load(true);
+  await vi.waitFor(() => expect(store.getSnapshot().connections.some((item) => item.connectionId.startsWith("terminal:"))).toBe(true));
+  const ids = store.getSnapshot().connections.map((item) => item.connectionId);
+  expect(ids).toContain(encodeTerminalConnectionId({ kind: "tool", toolId: "codex" }));
+  expect(ids).not.toContain(encodeTerminalConnectionId({ kind: "tool", toolId: "opencode" }));
+  expect(ids).not.toContain(encodeTerminalConnectionId({ kind: "tool", toolId: "claude" }));
+  expect(ids).toContain(encodeTerminalConnectionId({ kind: "custom", customToolId: "my-cli" }));
+  expect(ids).toContain(encodeTerminalConnectionId({ kind: "provider", serviceConnectionId: "svc-1", toolId: "codex" }));
+  expect(ids).not.toContain("legacy-codex");
+  expect(ids).not.toContain("legacy-opencode");
+  expect(ids).not.toContain("legacy-sdk");
+  expect(ids).toContain("one");
+  expect(store.getSnapshot().connections.find((item) => item.name === "OpenAI")?.reason).toBe("请在 AI 能力中心准备驱动引擎");
+  expect(store.getSnapshot().connections.find((item) => item.name === "本地 Codex")?.capabilities.targets).toContain("world");
+  expect(store.getSnapshot().connections.find((item) => item.connectionId === encodeTerminalConnectionId({ kind: "custom", customToolId: "my-cli" }))?.name).toBe("本地 · 我的工具");
+  const withModels = projectAgentCatalogConnections({
+    ...snapshot,
+    tools: [{ ...snapshot.tools[0]!, label: "本地 Codex", models: ["gpt-5.1", "gpt-5"], defaultModel: "gpt-5" }],
+  });
+  expect(withModels.find((item) => item.name === "本地 Codex")?.models.map((model) => model.id)).toEqual(["gpt-5", "gpt-5.1"]);
+  const untouched = projectAgentCatalogConnections({
+    ...snapshot,
+    tools: [{ ...snapshot.tools[0]!, models: ["a", "b"], defaultModel: "missing" }],
+  });
+  expect(untouched[0]?.models.map((model) => model.id)).toEqual(["a", "b"]);
+  vi.unstubAllGlobals();
 });
 
 it("keeps the previously loaded models when a refresh fails; an authoritative empty catalog invalidates models", async () => {

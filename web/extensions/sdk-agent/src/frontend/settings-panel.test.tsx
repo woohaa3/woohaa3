@@ -4,7 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SdkAgentSettingsPanel } from "./settings-panel.js";
 import type { SdkAgentRemote, SdkAgentConnectionView } from "./remote.js";
-import { SDK_AGENT_ADAPTERS } from "../shared.js";
+import {
+  SDK_AGENT_ADAPTERS,
+  inferSdkAdapterFromUrl,
+  recommendedTerminalToolForAdapter,
+} from "../shared.js";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -422,4 +426,46 @@ it("支持单独点击测试按钮；保存前固定先测试，测试不通过�
       secret: "sk-tokenhub",
     }),
   );
+});
+
+describe("Provider 默认推荐最强 CLI 映射", () => {
+  it("recommendedTerminalToolForAdapter 正确映射各协议族推荐 CLI", () => {
+    expect(recommendedTerminalToolForAdapter("openai-responses")).toBe("codex");
+    expect(recommendedTerminalToolForAdapter("codex-agent-sdk")).toBe("codex");
+    expect(recommendedTerminalToolForAdapter("anthropic-messages")).toBe("claude");
+    expect(recommendedTerminalToolForAdapter("claude-agent-sdk")).toBe("claude");
+    expect(recommendedTerminalToolForAdapter("compat-chat")).toBe("opencode");
+    expect(recommendedTerminalToolForAdapter("gemini-agent-adk")).toBeNull();
+  });
+
+  it("保存成功后不再提供打开终端的快捷动作，也不派发终端事件", async () => {
+    const { api } = fixture();
+    await mount(api);
+    await input("Base URL", "https://api.openai.com/v1");
+    await input("API Key", "sk-test-secret");
+
+    const terminalListener = vi.fn();
+    window.addEventListener("woohaa3-open-agent-terminal", terminalListener);
+    try {
+      await click("保存并读取模型");
+      expect(el.textContent).toContain("已保存");
+      expect(el.textContent).not.toContain("打开终端");
+      expect(
+        [...el.querySelectorAll("button")].some(
+          (button) => button.textContent === "打开终端",
+        ),
+      ).toBe(false);
+      expect(terminalListener).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("woohaa3-open-agent-terminal", terminalListener);
+    }
+  });
+
+  it("地址输入可自动推导兼容协议，且不覆盖用户显式选择", () => {
+    expect(inferSdkAdapterFromUrl("https://api.anthropic.com/v1")).toBe("anthropic-messages");
+    expect(inferSdkAdapterFromUrl("https://generativelanguage.googleapis.com/v1beta")).toBe("gemini-agent-adk");
+    expect(inferSdkAdapterFromUrl("https://api.openai.com/v1/responses")).toBe("openai-responses");
+    expect(inferSdkAdapterFromUrl("https://my-proxy.example.com/v1")).toBe("compat-chat");
+    expect(inferSdkAdapterFromUrl("")).toBeNull();
+  });
 });

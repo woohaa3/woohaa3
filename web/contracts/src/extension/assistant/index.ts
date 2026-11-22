@@ -18,3 +18,4 @@ export * from "./agent-tools.js";
 export * from "./assistant-text.js";
 export * from "./authoring.js";
 export * from "./canvas-group-tools.js";
+export * from "./agent-terminal.js";

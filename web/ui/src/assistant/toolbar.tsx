@@ -38,18 +38,20 @@ export function AssistantToolbar({
             </button>
           )}
         </div>
-        <div className="assistant-toolbar__parameters">
-          {parameters ?? (
-            <button
-              type="button"
-              className="assistant-toolbar__placeholder"
-              title="使用助手默认参数"
-              disabled
-            >
-              默认参数
-            </button>
-          )}
-        </div>
+        {parameters === null ? null : (
+          <div className="assistant-toolbar__parameters">
+            {parameters ?? (
+              <button
+                type="button"
+                className="assistant-toolbar__placeholder"
+                title="使用助手默认参数"
+                disabled
+              >
+                默认参数
+              </button>
+            )}
+          </div>
+        )}
         <IconButton
           label="刷新助手"
           title="刷新助手"
