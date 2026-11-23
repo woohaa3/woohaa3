@@ -589,28 +589,268 @@ export function AgentHubView({
       {isColdStart ? (
         <div className="agent-hub__cold-start" data-agent-hub-cold-start="true">
           <div className="agent-hub__cold-card">
-            <strong>用我的模型 API</strong>
-            <Button
-              size="sm"
-              tone="primary"
-              icon={<PlusIcon size={14} />}
-              onClick={() => setShowApiForm(true)}
-            >
-              填写 API 密钥
-            </Button>
-          </div>
-          <div className="agent-hub__cold-card">
             <strong>用本机 Agent 工具</strong>
             <Button
               size="sm"
+              tone="primary"
               icon={<DownloadIcon size={14} />}
               onClick={() => localToolsRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" })}
             >
               从目录安装工具
             </Button>
           </div>
+          <div className="agent-hub__cold-card">
+            <strong>用我的模型 API</strong>
+            <Button
+              size="sm"
+              icon={<PlusIcon size={14} />}
+              onClick={() => setShowApiForm(true)}
+            >
+              填写 API 密钥
+            </Button>
+          </div>
         </div>
       ) : null}
+
+      <section
+        ref={localToolsRef}
+        className="agent-hub__section"
+        data-agent-hub-section="local-tools"
+      >
+        <div className="agent-hub__section-head">
+          <h3>用本机 Agent 工具</h3>
+          <div className="agent-hub__section-actions">
+            <Button
+              size="sm"
+              tone="ghost"
+              className="agent-hub__add-custom-trigger"
+              icon={<PlusIcon size={14} />}
+              onClick={() => {
+                setShowCustomForm((open) => !open);
+                setCustomError(null);
+              }}
+            >
+              自定义工具
+            </Button>
+            <IconButton
+              size="sm"
+              tone="ghost"
+              label="重新检测"
+              loading={refreshing}
+              onClick={() => void refreshCatalog()}
+            >
+              <RefreshIcon size={15} />
+            </IconButton>
+          </div>
+        </div>
+
+        {showCustomForm ? (
+          <form
+            className="agent-hub__quick-form agent-hub__custom-form"
+            data-add-custom-tool="true"
+            data-expanded="true"
+            onSubmit={(event) => void handleSaveCustomTool(event)}
+          >
+            <div className="agent-hub__quick-fields">
+              <label className="agent-hub__field">
+                <span>工具名称</span>
+                <TextInput
+                  placeholder="工具名称"
+                  aria-label="工具名称"
+                  value={customLabel}
+                  onChange={(event) => setCustomLabel(event.target.value)}
+                />
+              </label>
+              <label className="agent-hub__field">
+                <span>启动命令</span>
+                <TextInput
+                  placeholder="启动命令，如 aider --model gpt-4o"
+                  aria-label="启动命令"
+                  value={customCommandText}
+                  onChange={(event) => setCustomCommandText(event.target.value)}
+                />
+              </label>
+            </div>
+            {customError ? <div className="agent-hub__tool-error">{customError}</div> : null}
+            <div className="agent-hub__quick-actions">
+              <Button
+                size="sm"
+                tone="ghost"
+                type="button"
+                onClick={() => {
+                  setShowCustomForm(false);
+                  setCustomError(null);
+                }}
+              >
+                取消
+              </Button>
+              <Button size="sm" tone="primary" type="submit" loading={customSaving}>
+                保存
+              </Button>
+            </div>
+          </form>
+        ) : null}
+
+        <div className="agent-hub__tool-grid">
+          {sortedTools.map((tool) => {
+            const toolId = tool.toolId as BuiltinToolId;
+            const installed = isToolInstalled(tool);
+            const ready = installed && tool.authDetected;
+            const enabled = tool.enabled !== false;
+            const installing =
+              tool.installState === "installing" || localInstalling.has(toolId);
+            const progress =
+              typeof tool.installProgress === "number" ? Math.round(tool.installProgress) : null;
+
+            return (
+              <div
+                key={toolId}
+                className="agent-hub__tool-card"
+                data-tool-id={toolId}
+                data-tool-ready={ready ? "true" : "false"}
+                data-tool-enabled={installed ? (enabled ? "true" : "false") : undefined}
+                data-install-state={installing ? "installing" : tool.installState}
+              >
+                <div className="agent-hub__tool-head">
+                  <span className="agent-hub__tool-mark">
+                    <ToolBrandMark toolId={toolId} size={18} />
+                  </span>
+                  <strong>{toolDisplayName(toolId, tool.label)}</strong>
+                  {ready ? (
+                    <span className="agent-hub__ready-badge">
+                      <CheckIcon size={12} />
+                      已就绪
+                    </span>
+                  ) : installed ? (
+                    <span className="agent-hub__status-tag" data-tone="pending-auth">
+                      待登录
+                    </span>
+                  ) : null}
+                </div>
+
+                {installing ? (
+                  <div className="agent-hub__install-box">
+                    <div className="agent-hub__progress-track">
+                      <div
+                        className="agent-hub__progress-fill"
+                        style={{ width: `${progress ?? 20}%` }}
+                      />
+                    </div>
+                    <div className="agent-hub__tool-footer">
+                      <span className="agent-hub__install-status">
+                        {progress !== null ? `${progress}%` : "安装中…"}
+                      </span>
+                      <Button
+                        size="sm"
+                        tone="ghost"
+                        onClick={() => void handleCancelInstall(toolId)}
+                      >
+                        取消
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {tool.installState === "failed" && tool.installError ? (
+                      <div className="agent-hub__tool-error">{tool.installError}</div>
+                    ) : null}
+                    <div className="agent-hub__tool-footer">
+                      {tool.version ? (
+                        <span className="agent-hub__version" title={tool.version}>{tool.version}</span>
+                      ) : (
+                        <span />
+                      )}
+                      {installed ? (
+                        <div className="agent-hub__tool-toggle">
+                          <span className="agent-hub__toggle-label">
+                            {enabled ? "已启用" : "已停用"}
+                          </span>
+                          <Switch
+                            checked={enabled}
+                            disabled={togglingToolId === toolId}
+                            aria-label={`${enabled ? "停用" : "启用"} ${toolDisplayName(toolId, tool.label)}`}
+                            data-tool-enabled-switch={toolId}
+                            onCheckedChange={(checked) =>
+                              void handleToggleToolEnabled(toolId, checked)
+                            }
+                          />
+                        </div>
+                      ) : tool.installable ? (
+                        <Button
+                          size="sm"
+                          icon={<DownloadIcon size={13} />}
+                          onClick={() => void handleInstallTool(toolId)}
+                        >
+                          安装
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          tone="ghost"
+                          loading={refreshing}
+                          onClick={() => void refreshCatalog()}
+                        >
+                          重新检测
+                        </Button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })}
+
+          {customTools.map((tool, index) => {
+            const customId = tool.id ?? `${tool.label}:${index}`;
+            const commandText = tool.customCommand?.join(" ") ?? tool.binaryPath ?? "";
+            const enabled = tool.enabled !== false;
+            return (
+              <div
+                key={customId}
+                className="agent-hub__tool-card agent-hub__tool-card--custom"
+                data-custom-tool={customId}
+                data-tool-enabled={enabled ? "true" : "false"}
+              >
+                <div className="agent-hub__tool-head">
+                  <span className="agent-hub__tool-mark">
+                    <ToolsIcon size={16} />
+                  </span>
+                  <strong>{tool.label}</strong>
+                  <IconButton
+                    size="sm"
+                    tone="ghost"
+                    label="删除自定义工具"
+                    disabled={deletingCustomId === customId}
+                    onClick={() => void handleDeleteCustomTool(customId)}
+                  >
+                    <TrashIcon size={14} />
+                  </IconButton>
+                </div>
+                {commandText ? (
+                  <code className="agent-hub__custom-cmd">{commandText}</code>
+                ) : null}
+                <div className="agent-hub__tool-footer">
+                  <span />
+                  <div className="agent-hub__tool-toggle">
+                    <span className="agent-hub__toggle-label">
+                      {enabled ? "已启用" : "已停用"}
+                    </span>
+                    <Switch
+                      checked={enabled}
+                      disabled={togglingToolId === customId}
+                      aria-label={`${enabled ? "停用" : "启用"} ${tool.label}`}
+                      data-tool-enabled-switch={customId}
+                      onCheckedChange={(checked) =>
+                        void handleToggleToolEnabled(customId, checked)
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       <section className="agent-hub__section" data-agent-hub-section="providers">
         <div className="agent-hub__section-head">
@@ -836,237 +1076,6 @@ export function AgentHubView({
             </Button>
           </div>
         ) : null}
-      </section>
-
-      <section
-        ref={localToolsRef}
-        className="agent-hub__section"
-        data-agent-hub-section="local-tools"
-      >
-        <div className="agent-hub__section-head">
-          <h3>用本机 Agent 工具</h3>
-          <IconButton
-            size="sm"
-            tone="ghost"
-            label="重新检测"
-            loading={refreshing}
-            onClick={() => void refreshCatalog()}
-          >
-            <RefreshIcon size={15} />
-          </IconButton>
-        </div>
-
-        <div className="agent-hub__tool-grid">
-          {sortedTools.map((tool) => {
-            const toolId = tool.toolId as BuiltinToolId;
-            const installed = isToolInstalled(tool);
-            const ready = installed && tool.authDetected;
-            const enabled = tool.enabled !== false;
-            const installing =
-              tool.installState === "installing" || localInstalling.has(toolId);
-            const progress =
-              typeof tool.installProgress === "number" ? Math.round(tool.installProgress) : null;
-
-            return (
-              <div
-                key={toolId}
-                className="agent-hub__tool-card"
-                data-tool-id={toolId}
-                data-tool-ready={ready ? "true" : "false"}
-                data-tool-enabled={installed ? (enabled ? "true" : "false") : undefined}
-                data-install-state={installing ? "installing" : tool.installState}
-              >
-                <div className="agent-hub__tool-head">
-                  <span className="agent-hub__tool-mark">
-                    <ToolBrandMark toolId={toolId} size={18} />
-                  </span>
-                  <strong>{toolDisplayName(toolId, tool.label)}</strong>
-                  {ready ? (
-                    <span className="agent-hub__ready-badge">
-                      <CheckIcon size={12} />
-                      已就绪
-                    </span>
-                  ) : installed ? (
-                    <span className="agent-hub__status-tag" data-tone="pending-auth">
-                      待登录
-                    </span>
-                  ) : null}
-                </div>
-
-                {installing ? (
-                  <div className="agent-hub__install-box">
-                    <div className="agent-hub__progress-track">
-                      <div
-                        className="agent-hub__progress-fill"
-                        style={{ width: `${progress ?? 20}%` }}
-                      />
-                    </div>
-                    <div className="agent-hub__tool-footer">
-                      <span className="agent-hub__install-status">
-                        {progress !== null ? `${progress}%` : "安装中…"}
-                      </span>
-                      <Button
-                        size="sm"
-                        tone="ghost"
-                        onClick={() => void handleCancelInstall(toolId)}
-                      >
-                        取消
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    {tool.installState === "failed" && tool.installError ? (
-                      <div className="agent-hub__tool-error">{tool.installError}</div>
-                    ) : null}
-                    <div className="agent-hub__tool-footer">
-                      {tool.version ? (
-                        <span className="agent-hub__version">{tool.version}</span>
-                      ) : (
-                        <span />
-                      )}
-                      {installed ? (
-                        <div className="agent-hub__tool-toggle">
-                          <span className="agent-hub__toggle-label">
-                            {enabled ? "已启用" : "已停用"}
-                          </span>
-                          <Switch
-                            checked={enabled}
-                            disabled={togglingToolId === toolId}
-                            aria-label={`${enabled ? "停用" : "启用"} ${toolDisplayName(toolId, tool.label)}`}
-                            data-tool-enabled-switch={toolId}
-                            onCheckedChange={(checked) =>
-                              void handleToggleToolEnabled(toolId, checked)
-                            }
-                          />
-                        </div>
-                      ) : tool.installable ? (
-                        <Button
-                          size="sm"
-                          icon={<DownloadIcon size={13} />}
-                          onClick={() => void handleInstallTool(toolId)}
-                        >
-                          安装
-                        </Button>
-                      ) : (
-                        <Button
-                          size="sm"
-                          tone="ghost"
-                          loading={refreshing}
-                          onClick={() => void refreshCatalog()}
-                        >
-                          重新检测
-                        </Button>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-            );
-          })}
-
-          {customTools.map((tool, index) => {
-            const customId = tool.id ?? `${tool.label}:${index}`;
-            const commandText = tool.customCommand?.join(" ") ?? tool.binaryPath ?? "";
-            const enabled = tool.enabled !== false;
-            return (
-              <div
-                key={customId}
-                className="agent-hub__tool-card agent-hub__tool-card--custom"
-                data-custom-tool={customId}
-                data-tool-enabled={enabled ? "true" : "false"}
-              >
-                <div className="agent-hub__tool-head">
-                  <span className="agent-hub__tool-mark">
-                    <ToolsIcon size={16} />
-                  </span>
-                  <strong>{tool.label}</strong>
-                  <IconButton
-                    size="sm"
-                    tone="ghost"
-                    label="删除自定义工具"
-                    disabled={deletingCustomId === customId}
-                    onClick={() => void handleDeleteCustomTool(customId)}
-                  >
-                    <TrashIcon size={14} />
-                  </IconButton>
-                </div>
-                {commandText ? (
-                  <code className="agent-hub__custom-cmd">{commandText}</code>
-                ) : null}
-                <div className="agent-hub__tool-footer">
-                  <span />
-                  <div className="agent-hub__tool-toggle">
-                    <span className="agent-hub__toggle-label">
-                      {enabled ? "已启用" : "已停用"}
-                    </span>
-                    <Switch
-                      checked={enabled}
-                      disabled={togglingToolId === customId}
-                      aria-label={`${enabled ? "停用" : "启用"} ${tool.label}`}
-                      data-tool-enabled-switch={customId}
-                      onCheckedChange={(checked) =>
-                        void handleToggleToolEnabled(customId, checked)
-                      }
-                    />
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-
-          <div
-            className="agent-hub__tool-card agent-hub__tool-card--add"
-            data-add-custom-tool="true"
-            data-expanded={showCustomForm ? "true" : "false"}
-          >
-            {showCustomForm ? (
-              <form
-                className="agent-hub__custom-form"
-                onSubmit={(event) => void handleSaveCustomTool(event)}
-              >
-                <TextInput
-                  placeholder="工具名称"
-                  aria-label="工具名称"
-                  value={customLabel}
-                  onChange={(event) => setCustomLabel(event.target.value)}
-                />
-                <TextInput
-                  placeholder="启动命令，如 aider --model gpt-4o"
-                  aria-label="启动命令"
-                  value={customCommandText}
-                  onChange={(event) => setCustomCommandText(event.target.value)}
-                />
-                {customError ? <div className="agent-hub__tool-error">{customError}</div> : null}
-                <div className="agent-hub__custom-form-actions">
-                  <Button
-                    size="sm"
-                    tone="ghost"
-                    type="button"
-                    onClick={() => {
-                      setShowCustomForm(false);
-                      setCustomError(null);
-                    }}
-                  >
-                    取消
-                  </Button>
-                  <Button size="sm" tone="primary" type="submit" loading={customSaving}>
-                    保存
-                  </Button>
-                </div>
-              </form>
-            ) : (
-              <button
-                type="button"
-                className="agent-hub__add-custom-trigger"
-                onClick={() => setShowCustomForm(true)}
-              >
-                <PlusIcon size={16} />
-                <span>+ 自定义工具</span>
-              </button>
-            )}
-          </div>
-        </div>
       </section>
     </div>
   );

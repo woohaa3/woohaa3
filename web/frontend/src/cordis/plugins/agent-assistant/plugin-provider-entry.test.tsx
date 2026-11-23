@@ -5,24 +5,21 @@ import { createBackendSettingsStore } from "../settings/backend-settings-store.j
 import { api, cleanupHarness, declaredSite, local, render } from "./plugin-harness.js";
 afterEach(cleanupHarness);
 
-it("零提供者的 Agent 卡片直接给出本地 Agent 与模型提供商两个入口", async () => {
+it("零提供者的 Agent 卡片直接进入 Agent 详情，可在原地配置本机工具与添加提供商", async () => {
   const f = await render([], true);
   expect([...f.el.querySelectorAll('[data-empty="true"]')].map(card => card.getAttribute("data-capability"))).toEqual(["agent", "image", "video", "audio"]);
   const card = f.el.querySelector('[data-capability="agent"]')!;
-  expect(card.getAttribute("data-actions")).toBe("true");
-  expect([...card.querySelectorAll("button")].map(button => button.textContent)).toEqual(["添加本地 Agent", "添加模型提供商"]);
+  expect(card.textContent).toContain("配置 Agent");
   expect(f.el.querySelector('[data-capability="agent"] [aria-haspopup]')).toBeNull();
   expect(f.el.querySelector('[data-capability="agent"]')?.textContent).not.toContain("已配置 0");
   for (const kind of ["model3d", "hosting"]) {
     expect(f.el.querySelector(`[data-capability="${kind}"]`)?.getAttribute("data-empty")).toBe("false");
     expect(f.el.querySelector(`[data-capability="${kind}"]`)?.textContent).toContain(kind === "model3d" ? "暂未接入" : "给模型提供临时图片访问地址不可用");
   }
-  await f.click("添加本地 Agent");
-  expect(f.el.querySelector('[data-ai-page="agents"]')?.closest("[hidden]")).toBeNull();
-  expect(f.el.querySelector('[data-ai-page="agents"]')?.textContent).toContain("本机工具配置");
-  await f.click("能力总览");
-  await f.click("添加模型提供商");
-  expect(f.el.querySelector('[data-ai-page="sources"]')?.closest("[hidden]")).toBeNull();
+  await f.click("Agent");
+  expect(f.el.querySelector('[data-capability-detail="agent"]')?.textContent).toContain("本机工具配置");
+  await f.click("添加提供商");
+  expect(f.el.querySelector('[data-capability-detail="agent"]')).not.toBeNull();
   expect(f.el.querySelector('.agent-assistant__drawer-layer:not([hidden])')?.textContent).toContain("添加 Agent提供商");
 });
 
@@ -36,10 +33,9 @@ it.each([[local], [api]])("Agent 任一类提供者已配置时保持计数，�
   expect(card().getAttribute("data-empty")).toBe("false");
   expect(card().querySelector('.agent-assistant__capability-add')).toBeNull();
   connections = [];
-  await f.click("本地 Agent");
-  // Saving configuration refreshes both authoritative directories.
-  await f.click("模型提供商");
-  await f.click("添加连接");
+  // Saving configuration from Agent detail refreshes both authoritative directories.
+  await f.click("Agent");
+  await f.click("添加提供商");
   await f.configure("我有 API Key");
   await f.click("保存测试连接");
   await f.click("能力总览");
@@ -77,8 +73,7 @@ it("添加卡片的网站链接与配置入口独立，缺少网址时点击不�
     settingCount: 1, siteManaged: false, provider: true, website: "https://provider.example.com", icon: "provider" as const,
   }], files: { config: "c", secrets: "s" } };
   const store = createBackendSettingsStore({ fetchSnapshot: async () => ({ ok: true, snapshot }), write: vi.fn() });
-  const f = await render([], true, store);
-  await f.click("添加连接");
+  const f = await render([], true, store, { page: "add" });
   const drawer = f.el.querySelector('.agent-assistant__drawer-layer:not([hidden])')!;
   const close = drawer.querySelector<HTMLButtonElement>('.agent-assistant__drawer-head button')!;
   expect(close.textContent).toBe("");
@@ -117,12 +112,10 @@ it("添加入口按展示顺序混排接入方式与提供商，能力过滤保�
     settingCount: 1, siteManaged: false, provider: true, modelTypes: ["image"] as const,
   })), files: { config: "c", secrets: "s" } };
   const store = createBackendSettingsStore({ fetchSnapshot: async () => ({ ok: true, snapshot }), write: vi.fn() });
-  const f = await render([], true, store);
-  await f.click("添加连接");
+  const f = await render([], true, store, { page: "add" });
   const labels = () => [...f.el.querySelectorAll('.agent-assistant__drawer-layer:not([hidden]) .agent-assistant__method strong')].map(item => item.textContent);
-  expect(labels()).toEqual(["我有 API Key", "RunningHub", "端脑云", "我有 ChatGPT 账号", "TokenHub", "fal.ai"]);
+  expect(labels()).toEqual(["我有 API Key", "RunningHub", "端脑云", "ChatGPT", "TokenHub", "fal.ai"]);
   await f.click("关闭详情");
-  await f.click("能力总览");
   await f.click("图片");
   expect(labels()).toEqual(["RunningHub", "端脑云", "TokenHub", "fal.ai"]);
 });

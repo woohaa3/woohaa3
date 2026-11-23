@@ -13,10 +13,9 @@ import { api, cleanupHarness, declaredSite, local, oauth, render } from "./plugi
 let root: Root | undefined; let runtime: FrontendRuntime | undefined;
 afterEach(async () => { await cleanupHarness(); act(() => root?.unmount()); await runtime?.dispose(); document.body.innerHTML = ""; });
 
-it("provider-login 贡献同时出现在模型提供商列表，配置直接打开该登录面板", async () => {
+it("provider-login 贡献同时出现在已接入来源列表，配置原地打开该登录面板", async () => {
   const f = await render([], false, undefined, { canvasId: "canvas", nodeId: "node" }, {}, undefined, true);
-  await f.click("模型提供商");
-  const list = f.el.querySelector('[data-ai-page="sources"] .agent-assistant__list')!;
+  const list = f.el.querySelector('[data-overview-sources="true"] .agent-assistant__list')!;
   expect(list.textContent).toContain("Demo 微信登录");
   const row = [...list.querySelectorAll("li")].find(item => item.textContent?.includes("Demo 微信登录"))!;
   await act(async () => row.querySelector<HTMLButtonElement>("button")!.click());
@@ -24,14 +23,11 @@ it("provider-login 贡献同时出现在模型提供商列表，配置直接打�
   expect(f.el.textContent).toContain("微信扫码登录");
 });
 
-it("未配置的 provider-login 不占用模型提供商列表，但仍可从添加连接进入登录", async () => {
+it("未配置的 provider-login 不占用已配置区，但仍可从对应能力进入登录", async () => {
   const f = await render([], false, undefined, { canvasId: "canvas", nodeId: "node" }, {}, undefined, true, false, false);
-  await f.click("模型提供商");
-  const list = f.el.querySelector('[data-ai-page="sources"] .agent-assistant__list');
-  expect(list?.textContent ?? "").not.toContain("Demo 微信登录");
-  expect(f.el.textContent).toContain("添加你的第一个模型提供商");
+  expect(f.el.querySelector('[data-overview-sources="true"]')).toBeNull();
 
-  await f.click("添加连接");
+  await f.click("图片");
   const drawer = f.el.querySelector(".agent-assistant__drawer-layer:not([hidden])")!;
   expect([...drawer.querySelectorAll(".agent-assistant__method strong")].map(item => item.textContent)).toContain("Demo 微信登录");
 });
@@ -44,52 +40,61 @@ it("provider-login 贡献作为独立供应商方法出现，并在选中后渲�
   expect(f.el.textContent).toContain("微信扫码登录");
 });
 
-it("按 demo 显示能力总览和五项侧栏，MCP 与模型提供商独立", async () => {
+it("取消左侧栏，顶栏三态切换并围绕能力总览展开交互，无已配置项时隐藏下方列表", async () => {
   const f = await render();
-  expect([...f.el.querySelectorAll(".agent-assistant__sidebar > button > span")].map(button => button.textContent)).toEqual(["能力总览", "本地 Agent", "模型提供商", "MCP 服务", "生成历史"]);
-  expect(f.el.querySelector('.agent-assistant__sidebar [data-state="active"]')?.getAttribute("data-page")).toBe("overview");
+  expect(f.el.querySelector(".agent-assistant__sidebar")).toBeNull();
+  expect([...f.el.querySelectorAll(".agent-assistant__topnav > button > span")].map(button => button.textContent)).toEqual(["能力总览", "MCP 服务", "生成历史"]);
+  expect(f.el.querySelector('.agent-assistant__topnav [data-state="active"]')?.getAttribute("data-page")).toBe("overview");
   expect([...f.el.querySelectorAll('[data-ai-page="overview"] [data-capability] > strong')].map(item => item.textContent)).toEqual(["Agent", "图片", "视频", "音频", "3D", "临时图床"]);
-  expect(f.el.querySelector('.agent-assistant__mcp-overview')?.textContent).toContain("MCP");
+  expect(f.el.querySelector('[data-overview-sources="true"]')).toBeNull();
+  expect(f.el.textContent).not.toContain("添加连接");
   expect(f.el.textContent).not.toContain("添加本地助手");
-  await f.click("模型提供商");
-  await f.click("添加连接");
+  await f.click("Agent");
+  await f.click("添加提供商");
   const drawer = f.el.querySelector('.agent-assistant__drawer-layer:not([hidden])')!;
-  expect([...drawer.querySelectorAll('.agent-assistant__method')].map(item => item.querySelector("strong")?.textContent)).toEqual(["我有 API Key", "我有 ChatGPT 账号"]);
+  expect([...drawer.querySelectorAll('.agent-assistant__method')].map(item => item.querySelector("strong")?.textContent)).toEqual(["我有 API Key", "ChatGPT"]);
   expect(drawer.querySelector('[data-kind="api-key"]')?.textContent).not.toMatch(/OpenAI|Anthropic|Gemini/);
   expect(drawer.textContent).not.toContain("安装这个 MCP 服务");
   expect(f.listConnections).toHaveBeenCalledTimes(1);
 });
 
-it("按真实来源分区，本地 Agent 不进入服务连接，账号邮箱保留", async () => {
+it("总览已配置区以胶囊条展示本地 Agent，以列表展示外部来源并标出类型标签", async () => {
   const f = await render([api, local, oauth]);
-  await f.click("本地 Agent");
-  const agentsPage = f.el.querySelector('[data-ai-page="agents"]')!;
-  expect(agentsPage.textContent).toContain("1 个连接");
-  expect(agentsPage.textContent).not.toContain("我的 API");
-  expect(agentsPage.textContent).not.toContain("用于当前目标");
-  await f.click("模型提供商");
-  const list = f.el.querySelector('[data-ai-page="sources"] .agent-assistant__list')!;
+  const localStrip = f.el.querySelector('[data-overview-local-agents="true"]')!;
+  expect(localStrip.textContent).toContain("本地 Codex");
+  const list = f.el.querySelector('[data-overview-sources="true"] .agent-assistant__list')!;
   expect(list.textContent).toContain("我的 API");
+  expect(list.textContent).toContain("自定义 API");
   expect(list.textContent).toContain("me@example.com");
   expect(list.textContent).not.toContain("本地 Codex");
+  await f.click("本地 Codex");
+  const detail = f.el.querySelector('[data-capability-detail="agent"]')!;
+  expect(detail.textContent).toContain("本地 Codex");
+  expect(detail.textContent).not.toContain("用于当前目标");
 });
 
-it.each(["api-key", "installed", "login", "generation", "mcp"])("旧 kind=%s 定位新 Tab，保留原配置入口", async kind => {
+it.each(["api-key", "installed", "login", "generation", "mcp"])("旧 kind=%s 兼容定位到对应视图或原地抽屉", async kind => {
   const f = await render([], true, undefined, { canvasId: "canvas", kind });
-  const services = ["api-key", "login", "generation"].includes(kind);
-  expect(f.el.querySelector('.agent-assistant__sidebar [data-state="active"] > span')?.textContent).toBe(services ? "模型提供商" : kind === "mcp" ? "MCP 服务" : "本地 Agent");
+  const activePage = f.el.querySelector('.agent-assistant__topnav [data-state="active"]')?.getAttribute("data-page");
+  expect(activePage).toBe(kind === "mcp" ? "mcp" : "overview");
   if (kind === "api-key") expect(f.el.querySelector('input[aria-label="新增 API Key"]')).not.toBeNull();
-  if (kind === "installed") expect(f.el.textContent).toContain("本机工具配置");
+  if (kind === "installed") {
+    expect(f.el.querySelector('[data-capability-detail="agent"]')).not.toBeNull();
+    expect(f.el.textContent).toContain("本机工具配置");
+  }
   if (kind === "mcp") expect(f.el.textContent).toContain("复制安装指引");
   expect(f.listConnections).toHaveBeenCalledTimes(1);
   expect(f.close).not.toHaveBeenCalled();
 });
 
-it.each([api, local, oauth])("按 connectionId=$connectionId 解析真实来源而非旧 Tab", async connection => {
+it.each([api, local, oauth])("按 connectionId=$connectionId 原地打开来源抽屉或 Agent 详情", async connection => {
   const f = await render([api, local, oauth], true, undefined, { connectionId: connection.connectionId, kind: "mcp" });
-  expect(f.el.querySelector('.agent-assistant__sidebar [data-state="active"] > span')?.textContent).toBe(connection === local ? "本地 Agent" : "模型提供商");
+  expect(f.el.querySelector('.agent-assistant__topnav [data-state="active"]')?.getAttribute("data-page")).toBe("overview");
   if (connection === api) expect(f.el.querySelector('input[aria-label="新增 API Key"]')).not.toBeNull();
-  if (connection === local) expect(f.el.textContent).toContain("本机工具配置");
+  if (connection === local) {
+    expect(f.el.querySelector('[data-capability-detail="agent"]')).not.toBeNull();
+    expect(f.el.textContent).toContain("本机工具配置");
+  }
 });
 
 it("点击接入方式切换到独立配置页，返回恢复选择位置并保留 Key 草稿与浮层归属", async () => {
@@ -121,18 +126,17 @@ it("点击接入方式切换到独立配置页，返回恢复选择位置并保�
   expect(apiButton.closest("[hidden]")).toBeNull();
   expect(field.closest("[hidden]")).not.toBeNull();
   expect(option?.closest("[hidden]")).not.toBeNull();
-  await f.configure("我有 ChatGPT 账号");
+  await f.configure("ChatGPT");
   expect(drawerBody.scrollTop).toBe(0);
-  expect(f.el.querySelector(".agent-assistant__form-heading h3")?.textContent).toBe("我有 ChatGPT 账号");
+  expect(f.el.querySelector(".agent-assistant__form-heading h3")?.textContent).toBe("ChatGPT");
   expect(field.closest("[hidden]")).not.toBeNull();
   expect(option?.closest("[hidden]")).not.toBeNull();
   await f.click("返回选择");
   await f.configure("我有 API Key");
-  await f.click("本地 Agent");
+  await f.click("关闭详情");
   expect(field.closest("[hidden]")).not.toBeNull();
-  await f.click("模型提供商");
-  expect(field.closest("[hidden]")).toBeNull();
-  expect(field.value).toBe("draft-key");
+  await f.click("MCP 服务");
+  await f.click("能力总览");
   expect(f.listConnections).toHaveBeenCalledTimes(1);
   expect(f.close).not.toHaveBeenCalled();
 });
@@ -141,7 +145,7 @@ it("保存后返回列表且需显式使用；不发生成事件", async () => {
   const f = await render([api], true, undefined, { canvasId: "canvas", nodeId: "node", kind: "api-key" });
   await f.click("保存测试连接");
   expect(f.close).not.toHaveBeenCalled();
-  expect(f.el.querySelector('[data-ai-page="sources"] .agent-assistant__list')?.textContent).toContain("我的 API");
+  expect(f.el.querySelector('[data-overview-sources="true"] .agent-assistant__list')?.textContent).toContain("我的 API");
   const selected = vi.fn(); globalThis.addEventListener("woohaa3-agent-assistant-selection", selected);
   try {
     await f.click("使用");
@@ -193,17 +197,14 @@ it("服务连接按需读取现有 Provider 配置，空密钥不从浏览器回
   const f = await render([], false, createBackendSettingsStore({ fetchSnapshot, write }), { kind: "mcp" }, { listServiceConnections: async () => ({ ok: true, value: [source] }) });
   // 能力中心的临时图床状态需要只读设置快照；打开页面不等于写入或上传。
   expect(fetchSnapshot).toHaveBeenCalled();
-  await act(async () => { await f.click("模型提供商"); await import("../settings/provider-settings-cards.js"); });
-  await f.click("添加连接");
-  expect(f.el.querySelector('[data-ai-page="sources"] [data-kind="provider:test"]')).not.toBeNull();
-  await f.click("关闭详情");
+  await act(async () => { await f.click("能力总览"); await import("../settings/provider-settings-cards.js"); });
   await f.click("配置");
   expect(f.el.querySelector('[data-setting-key="providers.test.apiKey"] input')?.getAttribute("type")).toBe("password");
   expect(write).not.toHaveBeenCalled();
 });
 
 
-it("保存首个 Provider Key 后空引导消失并显示已配置的模型提供商，失败时保留草稿", async () => {
+it("保存首个 Provider Key 后已配置区出现并显示提供商，失败时保留草稿", async () => {
   const { agentAssistantExtension } = await import("./plugin.js");
   const { DialogService } = await import("../../services/dialogs/service.js");
   const { CanvasNavigationStore } = await import("../../navigation/store.js");
@@ -243,7 +244,7 @@ it("保存首个 Provider Key 后空引导消失并显示已配置的模型提�
     await import("./assistant.js");
   });
   const sourceState = () => el.querySelector(".agent-assistant__source-list .agent-assistant__state")?.textContent;
-  expect(el.querySelector(".agent-assistant__empty--service")).not.toBeNull();
+  expect(el.querySelector('[data-overview-sources="true"]')).toBeNull();
   await act(async () => {
     el.querySelector<HTMLButtonElement>('[data-kind="provider:test"] button')!.click();
     await import("../settings/provider-settings-cards.js");
@@ -259,12 +260,11 @@ it("保存首个 Provider Key 后空引导消失并显示已配置的模型提�
   expect(field.value).toBe("test-key");
   expect(extensionRefresh).not.toHaveBeenCalled();
   expect(modelRefresh).not.toHaveBeenCalled();
-  expect(el.querySelector(".agent-assistant__empty--service")).not.toBeNull();
+  expect(el.querySelector('[data-overview-sources="true"]')).toBeNull();
   await save();
   expect(sourceState()).toBe("已配置");
-  expect(el.querySelector(".agent-assistant__empty--service")).toBeNull();
   expect(el.querySelector(".agent-assistant__source-list")?.textContent).toContain("测试 Provider");
-  expect(el.querySelector('[data-page="sources"] small')?.textContent).toBe("1");
+  expect(el.querySelector('[data-overview-sources="true"] .agent-assistant__count-pill')?.textContent).toBe("1");
   expect(extensionRefresh).toHaveBeenCalledOnce();
   expect(modelRefresh).toHaveBeenCalledOnce();
   expect(invalidateCatalog).toHaveBeenCalledOnce();
@@ -323,8 +323,8 @@ it("unified directory keeps source identity, readonly shared views and original 
     serviceConnectionDirectory: async () => ({ ok: true, value: { connections: [source, shared], duplicates: [], providers: [] } }),
     manageServiceConnection: manage,
   });
-  await f.click("模型提供商");
-  const list = f.el.querySelector('[data-ai-page="sources"] .agent-assistant__list')!;
+  await f.click("能力总览");
+  const list = f.el.querySelector('[data-overview-sources="true"] .agent-assistant__list')!;
   expect(list.querySelectorAll("li")).toHaveLength(2);
   expect(list.textContent).toContain("Unified relay");
   expect(list.textContent).not.toContain("本地 Codex");
@@ -342,47 +342,52 @@ it("unified directory keeps source identity, readonly shared views and original 
   expect(f.el.textContent).toContain("版本冲突，草稿保留");
   await f.click("取消");
   await f.click("关闭详情");
-  await f.click("本地 Agent"); await f.click("模型提供商"); await f.click("配置");
+  await f.click("MCP 服务"); await f.click("能力总览"); await f.click("配置");
   expect(f.el.querySelector<HTMLInputElement>('input[aria-label="新增 API Key"]')?.value).toBe("unsaved-key");
   await f.click("关闭详情");
   const manageButtons = [...f.el.querySelectorAll<HTMLButtonElement>("button")].filter(button => button.textContent === "配置" && !button.closest("[hidden]"));
   await act(async () => manageButtons[1].click());
-  const visible = f.el.querySelector('[data-ai-page="sources"]')!;
-  expect([...visible.querySelectorAll("button")].filter(button => !button.closest("[hidden]")).map(button => button.textContent)).not.toContain("停用来源");
+  const activeDrawer = f.el.querySelector('.agent-assistant__drawer-layer:not([hidden])')!;
+  expect([...activeDrawer.querySelectorAll("button")].filter(button => !button.closest("[hidden]")).map(button => button.textContent)).not.toContain("停用来源");
   expect(f.close).not.toHaveBeenCalled();
 });
 
-it("空服务目录的大引导直接打开宫格抽屉", async () => {
+it("空服务目录时总览隐藏下方已配置区，点空媒体卡原地打开对应能力抽屉", async () => {
   const f = await render([], true, undefined, { kind: "mcp" });
-  await f.click("模型提供商");
-  expect(f.el.textContent).toContain("添加你的第一个模型提供商");
-  await f.click("添加第一个模型提供商");
+  await f.click("能力总览");
+  expect(f.el.querySelector('[data-overview-sources="true"]')).toBeNull();
+  await f.click("Agent");
+  await f.click("添加提供商");
   expect(f.el.querySelectorAll('.agent-assistant__drawer-layer:not([hidden]) .agent-assistant__method')).toHaveLength(2);
   expect(f.el.querySelector('.agent-assistant__drawer-layer:not([hidden]) .agent-assistant__list')).toBeNull();
 });
 
-it("已有服务连接时，点击添加直接替换为宫格选择面板", async () => {
+it("已有服务连接时，总览下方只展示已配置列表而不放添加按钮，新增走能力详情", async () => {
   const source = { serviceConnectionId: "source", scope: "personal", kind: "api", name: "Unified relay", endpoints: [], capabilities: [], bindings: [], enabled: true, removed: false, credentialConfigured: true, locked: false, managedByAdministrator: false, configRevision: 1, credentialEpoch: 1 } as import("@woohaa3/contracts").ServiceConnectionView;
   const f = await render([], true, undefined, { kind: "mcp" }, {
     serviceConnectionDirectory: async () => ({ ok: true as const, value: { connections: [source], duplicates: [], providers: [] } }),
     listServiceConnections: async () => ({ ok: true as const, value: [] }),
   });
-  await f.click("模型提供商");
-  expect(f.el.querySelector('[data-ai-page="sources"] .agent-assistant__list')?.textContent).toContain("Unified relay");
-  await f.click("添加连接");
-  const services = f.el.querySelector('[data-ai-page="sources"]')!;
-  expect(services.querySelectorAll(".agent-assistant__method")).toHaveLength(2);
-  expect(services.querySelector(".agent-assistant__drawer-layer:not([hidden]) .agent-assistant__list")).toBeNull();
-  expect(services.textContent).not.toContain("其他服务模板");
+  await f.click("能力总览");
+  const configured = f.el.querySelector('[data-overview-sources="true"]')!;
+  expect(configured.textContent).toContain("Unified relay");
+  expect(configured.textContent).toContain("自定义 API");
+  expect(configured.textContent).not.toContain("添加连接");
+  await f.click("Agent");
+  await f.click("添加提供商");
+  const drawer = f.el.querySelector(".agent-assistant__drawer-layer:not([hidden])")!;
+  expect(drawer.querySelectorAll(".agent-assistant__method")).toHaveLength(2);
+  expect(drawer.querySelector(".agent-assistant__list")).toBeNull();
+  expect(drawer.textContent).not.toContain("其他服务模板");
 });
 
-it("本地 Agent 直接展示检测配置，不再有添加按钮或分类宫格", async () => {
+it("Agent 详情直接展示本机检测配置，不再有分类宫格", async () => {
   const f = await render([], true);
-  await f.click("本地 Agent");
-  const localPage = f.el.querySelector('[data-ai-page="agents"]')!;
-  expect(localPage.textContent).toContain("本机工具配置");
-  expect(localPage.textContent).not.toContain("添加本地助手");
-  expect(localPage.querySelector(".agent-assistant__method")).toBeNull();
+  await f.click("Agent");
+  const detail = f.el.querySelector('[data-capability-detail="agent"]')!;
+  expect(detail.textContent).toContain("本机工具配置");
+  expect(detail.textContent).not.toContain("添加本地助手");
+  expect(detail.querySelector(".agent-assistant__method")).toBeNull();
 });
 
 it("全部提供商直接出现于添加宫格，关闭抽屉和切换页面后保留各自草稿", async () => {
@@ -392,8 +397,7 @@ it("全部提供商直接出现于添加宫格，关闭抽屉和切换页面后�
   })), plugins: [], files: { config: "c", secrets: "s" } };
   const write = vi.fn(async () => ({ ok: true as const, snapshot }));
   const store = createBackendSettingsStore({ fetchSnapshot: async () => ({ ok: true, snapshot }), write });
-  const f = await render([], true, store);
-  await f.click("添加连接"); // Overview opens the source chooser directly.
+  const f = await render([], true, store, { page: "add" });
   const drawer = () => f.el.querySelector('.agent-assistant__drawer-layer:not([hidden])')!;
   expect([...drawer().querySelectorAll('[data-kind^="provider:"]')].map(item => item.getAttribute("data-kind"))).toEqual(["provider:litellm", "provider:tokenhub", "provider:fal"]);
   await act(async () => { await f.configure("litellm"); await import("../settings/provider-settings-cards.js"); });
@@ -405,10 +409,6 @@ it("全部提供商直接出现于添加宫格，关闭抽屉和切换页面后�
   await f.click("返回选择");
   await f.configure("tokenhub");
   expect(field.closest("[hidden]")).not.toBeNull();
-  await f.click("本地 Agent");
-  await f.click("模型提供商");
-  await f.click("关闭详情");
-  await f.click("添加连接");
   await f.click("返回选择");
   await f.configure("litellm");
   expect(field.closest("[hidden]")).toBeNull();
@@ -437,8 +437,7 @@ it("添加入口按模型目录标注类型并随目录更新，不混入历史�
     model("images", "image"), model("images", "video", "old", true), model("other", "language"),
   ] };
   let notify = () => {};
-  const f = await render([], true, store, {}, {}, { getSnapshot: () => state, subscribe: listener => { notify = listener; return () => {}; } });
-  await f.click("添加连接");
+  const f = await render([], true, store, { page: "add" }, {}, { getSnapshot: () => state, subscribe: listener => { notify = listener; return () => {}; } });
   const tags = (id: string) => [...f.el.querySelectorAll(`[data-kind="${id}"] .agent-assistant__model-types > span`)].map(tag => tag.textContent);
   expect(tags("api-key")).toEqual(["文本"]);
   expect(tags("login")).toEqual(["文本"]);
@@ -461,28 +460,27 @@ it("总览不展示诊断状态或会话历史入口", async () => {
   expect(listConversations).not.toHaveBeenCalled();
 });
 
-it("服务目录失败时总览报告失败，服务页提供重试而不假称空目录", async () => {
+it("服务目录失败时总览报告失败并提供重试，不假称空目录", async () => {
   const directory = vi.fn(async () => ({ ok: false as const, code: "offline", error: "目录暂不可用" }));
   const f = await render([], true, undefined, {}, { serviceConnectionDirectory: directory });
-  expect(f.el.querySelector('[data-ai-page="overview"]')?.textContent).toContain("读取失败");
-  await f.click("模型提供商");
-  const page = f.el.querySelector('[data-ai-page="sources"]')!;
+  const page = f.el.querySelector('[data-ai-page="overview"]')!;
+  expect(page.textContent).toContain("读取失败");
   expect(page.textContent).toContain("目录暂不可用");
-  expect(page.querySelector(".agent-assistant__empty--service")).toBeNull();
-  await f.click("重新读取");
+  expect(page.querySelector(".agent-assistant__sources-empty")).toBeNull();
+  await f.click("重试");
   expect(directory).toHaveBeenCalledTimes(2);
 });
 
 
-it("显式历史定位优先于连接 ID，用户侧栏选择不被迟到目录抢走", async () => {
+it("显式历史定位优先于连接 ID，用户顶栏选择不被迟到目录抢走", async () => {
   let resolveConnections!: (value: any) => void;
   const listConnections = vi.fn(() => new Promise<any>(resolve => { resolveConnections = resolve; }));
   const f = await render([], false, undefined, { canvasId: "canvas", section: "generation-history", connectionId: "c1" }, { listConnections });
   expect(f.el.querySelector('[data-page="generation-history"]')?.getAttribute("data-state")).toBe("active");
   expect(f.el.querySelector('[data-ai-page="generation-history"]')?.textContent).toContain("历史模块未装配");
-  await f.click("本地 Agent");
+  await f.click("MCP 服务");
   await act(async () => resolveConnections({ ok: true, value: [api] }));
-  expect(f.el.querySelector('[data-page="agents"]')?.getAttribute("data-state")).toBe("active");
+  expect(f.el.querySelector('[data-page="mcp"]')?.getAttribute("data-state")).toBe("active");
 });
 
 it("无显式定位的旧连接入口也尊重用户先行选择", async () => {
@@ -493,7 +491,7 @@ it("无显式定位的旧连接入口也尊重用户先行选择", async () => {
   expect(f.el.querySelector('[data-page="mcp"]')?.getAttribute("data-state")).toBe("active");
 });
 
-it("能力按来源身份计数，跨能力共享提供商，详情直接打开原配置", async () => {
+it("能力按来源身份计数，跨能力共享提供商展示能力标签，详情原地打开配置抽屉", async () => {
   const source: ServiceConnectionView = {
     serviceConnectionId: "multi", scope: "personal", kind: "api", name: "多能力来源", endpoints: [],
     capabilities: ["text", "image", "image", "video"].map((purpose, index) => ({ purpose, protocol: "chat-completions", modelId: `model-${index}`, imageInput: false, evidence: "adapter" })) as ServiceConnectionView["capabilities"],
@@ -508,6 +506,8 @@ it("能力按来源身份计数，跨能力共享提供商，详情直接打开�
   expect(f.el.querySelector('[data-capability="agent"] [data-count="local"]')?.textContent).toBe("已配置 1 个本地 Agent");
   expect(f.el.querySelector('[data-capability="agent"] [data-count="suppliers"]')?.textContent).toBe("已配置 1 个提供商");
   for (const kind of ["image", "video"]) expect(f.el.querySelector(`[data-capability="${kind}"] .agent-assistant__capability-count`)?.textContent).toBe("已配置 1 个提供商");
+  const overviewCaps = [...f.el.querySelectorAll('[data-overview-sources="true"] li:first-child .agent-assistant__source-caps > span')].map(el => el.textContent);
+  expect(overviewCaps).toEqual(["Agent", "图片", "视频", "自定义 API"]);
   await f.click("图片");
   const detail = f.el.querySelector('[data-capability-detail="image"]')!;
   expect(detail.textContent).toContain("多能力来源");
@@ -516,8 +516,11 @@ it("能力按来源身份计数，跨能力共享提供商，详情直接打开�
   expect(detail.textContent).toContain("model-1");
   expect(detail.textContent).toContain("model-2");
   await f.click("配置");
+  expect(f.el.querySelector('[data-capability-detail="image"]')).not.toBeNull();
   expect(f.el.querySelector('.agent-assistant__drawer-layer:not([hidden])')?.textContent).toContain("多能力来源");
   expect(f.el.querySelector('input[aria-label="新增 API Key"]')).not.toBeNull();
+  await f.click("关闭详情");
+  expect(f.el.querySelector('[data-capability-detail="image"]')).not.toBeNull();
   await f.click("能力总览");
   await f.click("3D");
   const placeholder = f.el.querySelector('[data-capability-detail="model3d"]')!;
@@ -525,7 +528,7 @@ it("能力按来源身份计数，跨能力共享提供商，详情直接打开�
   expect(placeholder.textContent).not.toContain("添加提供商");
 });
 
-it("从图片能力添加时仅列出图片提供商，普通添加保留所有方式", async () => {
+it("从图片和音频能力添加时仅列出对应平台提供商，绝不混入 Agent 专属 API Key 与账号登录", async () => {
   const snapshot = { settings: ["pictures", "sound"].map(id => ({
     key: `providers.${id}.apiKey`, kind: "string" as const, label: "API Key", description: "", reload: "hot" as const, secret: true,
     source: null, lockedBy: null, value: null, configured: false, pendingRestart: false, group: id,
@@ -540,18 +543,19 @@ it("从图片能力添加时仅列出图片提供商，普通添加保留所有�
   expect(drawer().textContent).toContain("添加图片提供商");
   expect([...drawer().querySelectorAll(".agent-assistant__method strong")].map(item => item.textContent)).toEqual(["图片提供商"]);
   await f.click("关闭详情");
-  await f.click("添加连接");
-  expect([...drawer().querySelectorAll(".agent-assistant__method strong")].map(item => item.textContent)).toEqual(["我有 API Key", "我有 ChatGPT 账号", "图片提供商", "音频提供商"]);
+  await f.click("音频");
+  expect(drawer().textContent).toContain("添加音频提供商");
+  expect([...drawer().querySelectorAll(".agent-assistant__method strong")].map(item => item.textContent)).toEqual(["音频提供商"]);
 });
 
 it("提供商声明的共享助手用途始终开放，不提供关闭入口", async () => {
   const f = await render([], true, undefined, {}, {
     serviceConnectionDirectory: async () => ({ ok: true, value: { connections: [declaredSite()], duplicates: [], providers: [] } }),
   });
-  await f.click("模型提供商"); await f.click("配置");
-  const page = f.el.querySelector('[data-ai-page="sources"]')!;
-  expect(page.textContent).not.toContain("关闭共享助手用途");
-  expect(page.textContent).not.toContain("开放共享助手用途");
+  await f.click("配置");
+  const drawer = f.el.querySelector('.agent-assistant__drawer-layer:not([hidden])')!;
+  expect(drawer.textContent).not.toContain("关闭共享助手用途");
+  expect(drawer.textContent).not.toContain("开放共享助手用途");
 });
 
 it("已停用的来源可显式移除，移除动作带冻结版本", async () => {
@@ -561,9 +565,8 @@ it("已停用的来源可显式移除，移除动作带冻结版本", async () =
     serviceConnectionDirectory: async () => ({ ok: true, value: { connections: [disabled], duplicates: [], providers: [] } }),
     manageServiceConnection: manage,
   });
-  await f.click("模型提供商"); await f.click("配置");
-  const page = f.el.querySelector('[data-ai-page="sources"]')!;
-  expect(page.textContent).toContain("已停用");
+  expect(f.el.querySelector('[data-overview-sources="true"]')?.textContent).toContain("已停用");
+  await f.click("配置");
   await f.click("移除来源"); await f.click("确认");
   expect(manage).toHaveBeenCalledWith({ action: "remove", serviceConnectionId: "site-provider", configRevision: 1, credentialEpoch: 1 });
 });
@@ -574,8 +577,8 @@ it("无提供商声明的自填来源仍需显式开放共享助手用途", asyn
     serviceConnectionDirectory: async () => ({ ok: true, value: { connections: [selfFilled], duplicates: [], providers: [] } }),
     manageServiceConnection: vi.fn(async () => ({ ok: true as const, value: selfFilled })),
   });
-  await f.click("模型提供商"); await f.click("配置");
-  expect(f.el.querySelector('[data-ai-page="sources"]')?.textContent).toContain("开放共享助手用途");
+  await f.click("配置");
+  expect(f.el.querySelector('.agent-assistant__drawer-layer:not([hidden])')?.textContent).toContain("开放共享助手用途");
 });
 
 it("Agent 详情在有目标时显式使用提供商并返回原节点", async () => {

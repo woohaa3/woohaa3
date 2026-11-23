@@ -598,12 +598,10 @@ describe("AgentHubView 纯注册能力中心", () => {
     globalThis.addEventListener(OPEN_AGENT_TERMINAL_EVENT, listener);
 
     try {
-      const f = await renderAssistant([], true, undefined, { canvasId: "canvas-1" });
+      // 用户通过外部入口（page: "add"）在能力总览原地打开添加抽屉并保存一个含 LLM 能力的 Provider
+      const f = await renderAssistant([], true, undefined, { canvasId: "canvas-1", page: "add" });
       expect(f.el.querySelector('[data-agent-llm-guide="true"]')).toBeNull();
 
-      // 用户前往「模型提供商」保存一个包含 LLM 能力的 Provider
-      await f.click("模型提供商");
-      await f.click("添加连接");
       await f.configure("我有 API Key");
 
       hasNewLlmProvider = true;
@@ -614,7 +612,7 @@ describe("AgentHubView 纯注册能力中心", () => {
       expect(guide).not.toBeNull();
       expect(guide.textContent).toContain("已注册可用对话模型，可在节点助手中直接选用");
 
-      // 点击「查看配置」跳到 Agent 页并展示新注册的 Provider，引导条消失，不拉起终端
+      // 点击「查看配置」跳到 Agent 能力详情并展示新注册的 Provider，引导条消失，不拉起终端
       const viewBtn = [...guide.querySelectorAll<HTMLButtonElement>("button")].find(
         (btn) => btn.textContent === "查看配置",
       )!;
@@ -622,7 +620,7 @@ describe("AgentHubView 纯注册能力中心", () => {
       await act(async () => viewBtn.click());
 
       expect(f.el.querySelector('[data-agent-llm-guide="true"]')).toBeNull();
-      expect(f.el.querySelector('[data-ai-page="agents"]')?.closest("[hidden]")).toBeNull();
+      expect(f.el.querySelector('[data-capability-detail="agent"]')).not.toBeNull();
       const recRow = f.el.querySelector('[data-provider-rec="svc-new-llm"]')!;
       expect(recRow).not.toBeNull();
       expect(recRow.textContent).toContain("已就绪");

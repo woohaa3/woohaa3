@@ -58,7 +58,7 @@ it("仅首次访问读取；侧栏往返和重复打开保留筛选、分页、�
   await f.click('.canvas-history__item:nth-child(2)');
   const list = f.el.querySelector<HTMLElement>('.canvas-history__list-panel')!; list.scrollTop = 80; list.dispatchEvent(new Event("scroll"));
   const calls = f.listCanvas.mock.calls.length;
-  await f.click('[data-page="sources"]'); await f.click('[data-page="generation-history"]'); await f.open();
+  await f.click('[data-page="overview"]'); await f.click('[data-page="generation-history"]'); await f.open();
   expect(f.listCanvas).toHaveBeenCalledTimes(calls);
   expect(f.el.querySelector('.canvas-history__item.is-selected')?.textContent).toContain("second");
   expect(f.el.querySelector<HTMLElement>('.canvas-history__list-panel')!.scrollTop).toBe(80);
@@ -104,7 +104,7 @@ it("切换数据空间隔离旧响应；未确认身份时卸载，贡献撤销�
   expect(f.el.textContent).toContain("new-owner");
   await act(async () => f.remove());
   expect(f.el.textContent).toContain("历史模块未装配"); expect(f.el.textContent).not.toContain("new-owner");
-  await f.click('[data-page="sources"]'); expect(f.listConversations).not.toHaveBeenCalled();
+  await f.click('[data-page="overview"]'); expect(f.listConversations).not.toHaveBeenCalled();
 });
 
 it("无画布不查询；缺少助手目录不影响历史，显式定位不被迟到目录抢走", async () => {
@@ -121,7 +121,7 @@ it("Pad 返回列表、离页和关闭卸载播放器并暂停，保持选择和
   expect(f.el.querySelector("audio")?.autoplay).toBe(false);
   const before = f.pause.mock.calls.length; await f.click('.canvas-history__back');
   expect(f.el.querySelector("audio")).toBeNull(); expect(f.pause.mock.calls.length).toBeGreaterThan(before);
-  await f.click('.canvas-history__item'); await f.click('[data-page="sources"]');
+  await f.click('.canvas-history__item'); await f.click('[data-page="overview"]');
   expect(f.el.querySelector("audio")).toBeNull(); await f.click('[data-page="generation-history"]');
   expect(f.el.querySelector("audio")).not.toBeNull(); await act(async () => { f.dialogs.requestCloseTop(); });
   expect(f.el.querySelector("audio")).toBeNull();
@@ -138,8 +138,8 @@ it("历史贡献失败可重试且目录失败不阻断历史", async () => {
   await act(async () => { f.slots.register("ai-center.generation-history", { id: "broken", owner: "test", priority: -1, render: () => { if (broken) throw new Error("模块失败"); return <p>模块已恢复</p>; } }); });
   expect(f.el.textContent).toContain("生成历史模块加载失败");
   expect(f.el.textContent).toContain("连接读取失败");
-  await f.click('[data-page="sources"]');
-  expect(f.el.querySelector('[data-page="sources"]')?.getAttribute("data-state")).toBe("active");
+  await f.click('[data-page="overview"]');
+  expect(f.el.querySelector('[data-page="overview"]')?.getAttribute("data-state")).toBe("active");
   await f.click('[data-page="generation-history"]'); broken = false;
   const retry = [...f.el.querySelectorAll("button")].find(button => button.textContent === "重新加载")!;
   await act(async () => retry.click()); expect(f.el.textContent).toContain("模块已恢复");
