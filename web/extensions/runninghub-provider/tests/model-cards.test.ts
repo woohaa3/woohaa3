@@ -64,23 +64,23 @@ describe("即梦：比例 + 档位取代 width/height", () => {
     expect(enumValues(properties.toolsType)).toEqual(["web_search"]);
   });
 
-  it("比例 + 档位 → 上游 width/height，且不再带 aspectRatio", () => {
+  it("比例 + 档位 → 显式比例只传 width/height（不传 resolution 免被上游覆盖），自适应只传 resolution", () => {
     const model = findRunningHubModel("api/seedream-v5-lite")!;
     expect(translateRunningHubParameters(model, { aspectRatio: "16:9", resolution: "2k" })).toEqual({
-      resolution: "2k",
       width: 2848,
       height: 1600
     });
+    expect(translateRunningHubParameters(model, { aspectRatio: "auto", resolution: "3k" })).toEqual({
+      resolution: "3k"
+    });
     expect(translateRunningHubParameters(model, { resolution: "3k" })).toEqual({
-      resolution: "3k",
-      width: 3072,
-      height: 3072
+      resolution: "3k"
     });
   });
 
-  it("4.5 的 4K 竖图按官方像素表算", () => {
+  it("4.5 的 4K 竖图按官方像素表算且不附带 resolution", () => {
     const model = findRunningHubModel("api/seedream-v4.5")!;
-    expect(translateRunningHubParameters(model, { aspectRatio: "9:16", resolution: "4k" })).toMatchObject({
+    expect(translateRunningHubParameters(model, { aspectRatio: "9:16", resolution: "4k" })).toEqual({
       width: 3040,
       height: 5504
     });
@@ -107,8 +107,8 @@ describe("Seedream 5.5：沿用 5.0 Pro 参数卡", () => {
     expect(defaults).toMatchObject({ resolution: "2K", outputFormat: "jpeg" });
   });
 
-  it("提交时把 9:16 翻译为竖向像素", () => {
-    // 5.5 与 5.0 pro 同族：官方 2K 9:16 是 1584x2816（lite 族才是 1600x2848）。
+  it("提交时把 9:16 / 1:1 翻译为精确像素并去掉 resolution，避免上游忽略宽高", () => {
+    // 5.5 与 5.0 pro 同族：官方 2K 9:16 是 1584x2816（lite 族才是 1600x2848），1K 1:1 是 1024x1024。
     for (const modelId of ["dola-Seedream-5.5", "seedream-v5.5"]) {
       const model = findRunningHubModel(`api/${modelId}`)!;
       expect(translateRunningHubParameters(model, {
@@ -118,7 +118,15 @@ describe("Seedream 5.5：沿用 5.0 Pro 参数卡", () => {
       })).toEqual({
         width: 1584,
         height: 2816,
-        resolution: "2K",
+        outputFormat: "jpeg"
+      });
+      expect(translateRunningHubParameters(model, {
+        aspectRatio: "1:1",
+        resolution: "1K",
+        outputFormat: "jpeg"
+      })).toEqual({
+        width: 1024,
+        height: 1024,
         outputFormat: "jpeg"
       });
     }
@@ -314,7 +322,6 @@ describe("兜底与提交", () => {
     } as never) as { providerOptions: { runninghub: { input: Record<string, unknown> } } };
     expect(prepared.providerOptions.runninghub.input).toEqual({
       prompt: "a cat",
-      resolution: "3k",
       width: 4096,
       height: 2304,
       imageUrls: ["https://a/1.png"]

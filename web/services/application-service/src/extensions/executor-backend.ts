@@ -161,6 +161,7 @@ export type TerminalCreateParams = {
   submitInitialPrompt?: boolean;
   mcp?: { name: string; url: string; bearerToken?: string };
   providerInjection?: {
+    credentialId?: string;
     serviceConnectionId?: string;
     wireApi?: string;
     baseUrl?: string;
@@ -168,6 +169,66 @@ export type TerminalCreateParams = {
     model?: string;
   };
   enableOsc7501Hook?: boolean;
+};
+
+export type CliCredentialEndpoint = {
+  protocol: string;
+  baseUrl: string;
+};
+
+export type CliCredentialRecordView = {
+  id: string;
+  scope: "site" | "personal" | string;
+  kind: string;
+  providerId: string;
+  name: string;
+  endpoints: CliCredentialEndpoint[];
+  defaultModel?: string;
+  enabled: boolean;
+  credentialConfigured: boolean;
+  keyFingerprint?: string;
+  maskedKey?: string;
+  configRevision: number;
+  credentialEpoch: number;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type CliCredentialSaveInput = {
+  id: string;
+  scope?: "site" | "personal";
+  kind?: string;
+  providerId?: string;
+  name?: string;
+  endpoints?: CliCredentialEndpoint[];
+  defaultModel?: string;
+  enabled?: boolean;
+  apiKey?: string;
+  clearApiKey?: boolean;
+  metadata?: Record<string, unknown>;
+};
+
+export type CliCredentialImportLegacyInput = {
+  sourceId: string;
+  sourceHash: string;
+  overwriteExisting?: boolean;
+  entries: CliCredentialSaveInput[];
+};
+
+export type CliCredentialImportLegacyResult = {
+  imported: number;
+  skipped: number;
+  alreadyMigrated: boolean;
+};
+
+export type CliProviderPluginDescriptor = {
+  extension_id: string;
+  version: string;
+  runtime: string;
+  entry: string;
+  revision: string;
+  config_prefix: string;
 };
 
 export type TerminalPollParams = {
@@ -274,6 +335,19 @@ export type UnifiedExecutorClient = {
   terminalKill(params: { sessionId: string }): Promise<Record<string, unknown>>;
   terminalSendContext(params: { sessionId: string; text: string; submit?: boolean }): Promise<{ ok: true }>;
   pkgCatalogProbe(params?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  credentialsList(params?: { scope?: string; providerId?: string; includeDisabled?: boolean }): Promise<{ credentials: CliCredentialRecordView[] }>;
+  credentialsGet(params: { id?: string; providerId?: string; scope?: string }): Promise<{ credential: CliCredentialRecordView | null }>;
+  credentialsSave(params: CliCredentialSaveInput): Promise<{ credential: CliCredentialRecordView }>;
+  credentialsDelete(params: { id: string }): Promise<{ deleted: boolean }>;
+  credentialsTest(params: { id: string; protocol?: string; baseUrl?: string }): Promise<{ ok: boolean; status?: number; modelCount?: number; message: string }>;
+  credentialsImportLegacy(params: CliCredentialImportLegacyInput): Promise<CliCredentialImportLegacyResult>;
+  providerList(): Promise<{ providers: CliProviderPluginDescriptor[] }>;
+  providerReload(): Promise<{ providers: CliProviderPluginDescriptor[] }>;
+  providerManifest(params: { provider: string }): Promise<Record<string, unknown>>;
+  providerCatalog(params: { provider: string; credentialId?: string; config?: Record<string, unknown> }): Promise<Record<string, unknown>>;
+  providerSubmit(params: { provider: string; jobId?: string; credentialId?: string; config?: Record<string, unknown>; request: Record<string, unknown> }): Promise<Record<string, unknown>>;
+  providerStatus(params: { provider?: string; jobId?: string; operation?: string; credentialId?: string; config?: Record<string, unknown> }): Promise<Record<string, unknown>>;
+  providerCancel(params: { provider: string; operation: string; credentialId?: string; config?: Record<string, unknown> }): Promise<Record<string, unknown>>;
 };
 
 export type UnifiedExecutorClientOptions = CliExecutorClientOptions & {

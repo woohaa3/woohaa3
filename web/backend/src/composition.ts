@@ -333,7 +333,8 @@ export async function createBackendService(options: BackendServiceOptions = {}):
     toolCatalog: () => service("mcp").toolCatalog(),
     toolGrants: service("toolGrants"),
     canvas: service("canvas"),
-    canvasWorkspaces: service("application").service.canvasAgentWorkspaces()
+    canvasWorkspaces: service("application").service.canvasAgentWorkspaces(),
+    settings: service("config")
   });
   const runtimeComponents = createRuntimeComponentsHandler({
     allowedOrigins: parseAllowedOrigins(env),

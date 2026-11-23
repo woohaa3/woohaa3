@@ -101,6 +101,7 @@ async function main() {
         runtimeDir,
         workspaceKey: hashKey(path.resolve(dataDir)),
         cliBin,
+        extensionDirs: [path.join(resourceRoot, 'extensions'), path.join(dataDir, 'extensions')],
         log: (message) => process.stderr.write(`[agent-runtime] ${message}\n`)
       });
       agentRuntime = await supervisor.ensure();

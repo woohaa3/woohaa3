@@ -23,6 +23,8 @@ import {
 } from "./lease-stop-registry.js";
 import { createAgentTerminalStore, type AgentTerminalStore } from "./store.js";
 import { createAgentTerminalUpgradeHandler } from "./ws.js";
+import type { SettingsService } from "../settings/settings-service.js";
+import { startCliCredentialSync } from "../credentials/cli-credential-bridge.js";
 
 export const AGENT_TERMINAL_ROUTE_ORDER = 44;
 
@@ -38,6 +40,7 @@ export type MountAgentTerminalsDeps = {
   toolGrants?: AgentTerminalHttpDeps["toolGrants"];
   canvas?: AgentTerminalHttpDeps["canvas"];
   canvasWorkspaces?: AgentTerminalHttpDeps["canvasWorkspaces"];
+  settings?: SettingsService | null;
   client?: AgentRuntimeClient;
   store?: AgentTerminalStore;
 };
@@ -124,6 +127,18 @@ export function mountAgentTerminals(deps: MountAgentTerminalsDeps): () => void {
   }
   // 宿主重启后将仍存活的 daemon 终端 sessionId 重新绑定到恢复出来的世界上下文，确保 OSC 7501 监听不断链。
   void restoreLiveSessionWorldBindings({ client, canvas: deps.canvas ?? null });
+  const disposeCredentialSync =
+    client.credentialsImportLegacy && client.credentialsSave
+      ? startCliCredentialSync({
+        settings: deps.settings ?? null,
+        registry: deps.registry ?? null,
+        actor: { owner: devPrincipalIdFromEnv(deps.env), administrator: true, canUseSite: true },
+        client: {
+          credentialsImportLegacy: client.credentialsImportLegacy.bind(client),
+          credentialsSave: client.credentialsSave.bind(client)
+        }
+      })
+      : () => undefined;
 
   const unrouteCatalog = deps.gateway.route(AGENT_TERMINAL_ROUTE_ORDER, createAgentCatalogHandler(shared));
   const unrouteHttp = deps.gateway.route(AGENT_TERMINAL_ROUTE_ORDER, createAgentTerminalHttpHandler(shared));
@@ -155,6 +170,7 @@ export function mountAgentTerminals(deps: MountAgentTerminalsDeps): () => void {
     }
   }));
   return () => {
+    disposeCredentialSync();
     unrouteCatalog();
     unrouteHttp();
     unrouteUpgrade();

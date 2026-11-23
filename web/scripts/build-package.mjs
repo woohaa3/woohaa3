@@ -61,23 +61,28 @@ const entryName = readArg("entry-name") ?? "index";
 const manifest = JSON.parse(await readFile(path.join(packageDir, "package.json"), "utf8"));
 
 const bundleWorkspace = process.argv.includes("--bundle-workspace");
+const bundleStandalone = process.argv.includes("--bundle-standalone");
+const outExt = readArg("out-ext");
 
 /**
  * 声明过的依赖默认 external；同时 external 其子路径（例如 `zustand/vanilla`）。
- * 指定 `--bundle-workspace` 时内联 `workspace:*` 依赖。
+ * 指定 `--bundle-workspace` 时内联 `workspace:*` 依赖；
+ * 指定 `--bundle-standalone` 时内联全部非内置依赖（用于独立 `woohaa3-provider-v1` 子进程入口）。
  */
 const declared = [
   ...Object.keys(manifest.dependencies ?? {}),
   ...Object.keys(manifest.peerDependencies ?? {}),
   ...Object.keys(manifest.optionalDependencies ?? {}),
 ];
-const externalDeclared = [
-  ...Object.entries(manifest.dependencies ?? {})
-    .filter(([, range]) => !(bundleWorkspace && typeof range === "string" && range.startsWith("workspace:")))
-    .map(([name]) => name),
-  ...Object.keys(manifest.peerDependencies ?? {}),
-  ...Object.keys(manifest.optionalDependencies ?? {}),
-];
+const externalDeclared = bundleStandalone
+  ? []
+  : [
+      ...Object.entries(manifest.dependencies ?? {})
+        .filter(([, range]) => !(bundleWorkspace && typeof range === "string" && range.startsWith("workspace:")))
+        .map(([name]) => name),
+      ...Object.keys(manifest.peerDependencies ?? {}),
+      ...Object.keys(manifest.optionalDependencies ?? {}),
+    ];
 const external = [...new Set(externalDeclared.flatMap((name) => [name, `${name}/*`]))].sort();
 
 /**
@@ -137,6 +142,14 @@ const options = {
   jsx: "automatic",
   sourcemap: true,
   external,
+  ...(outExt ? { outExtension: { ".js": outExt } } : {}),
+  ...(bundleStandalone
+    ? {
+        banner: {
+          js: 'import { createRequire as __woohaa3CreateRequire } from "node:module"; const require = __woohaa3CreateRequire(import.meta.url);'
+        }
+      }
+    : {}),
   loader: { ".css": "copy" },
   define: buildDefines,
   logLevel: "info",

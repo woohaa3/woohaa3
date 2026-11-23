@@ -3,8 +3,9 @@
   "extensionId": "cephalon-provider",
   "metadata": { "module": "./shared", "export": "CEPHALON_PLUGIN_METADATA", "order": 31 },
   "hostPlugin": { "module": "./backend", "factory": "createCephalonProviderPlugin", "features": ["provider"], "order": 16 },
+  "providerPlugin": { "protocol": "woohaa3-provider-v1", "runtime": "node", "entry": "provider-dist/entry.mjs", "configPrefix": "providers.cephalon" },
   "icon": { "asset": "./assets/icon.png" },
-  "version": "1.0.2",
+  "version": "1.1.0",
   "engines": {
     "hostAbi": "^1.0.0",
     "sdkAbi": "^1.0.0",

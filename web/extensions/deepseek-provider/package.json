@@ -1,6 +1,6 @@
 {
   "name": "@woohaa3/extension-deepseek-provider",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "DeepSeek 官方生成 Provider：从 GET /models 发现模型，文本走 OpenAI 兼容 Chat Completions（含思考模式与图像理解）。",
@@ -16,12 +16,13 @@
   },
   "files": [
     "dist",
+    "provider-dist",
     "src",
     "extension.json",
     "assets"
   ],
   "scripts": {
-    "build": "node ../../scripts/build-package.mjs --entry src/backend.ts --outdir dist --platform node --entry-name backend && node ../../scripts/build-package.mjs --entry src/shared.ts --outdir dist --platform neutral --entry-name shared",
+    "build": "node ../../scripts/build-package.mjs --entry src/backend.ts --outdir dist --platform node --entry-name backend && node ../../scripts/build-package.mjs --entry src/shared.ts --outdir dist --platform neutral --entry-name shared && node ../../scripts/build-package.mjs --entry src/provider-plugin.ts --outdir provider-dist --platform node --entry-name entry --out-ext .mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

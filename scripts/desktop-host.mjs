@@ -80,6 +80,7 @@ async function main(){
    runtimeDir:agentRuntimeDirectory({root:dataDir}),
    canvasWorkspaceRoot:path.join(dataDir,'agent-workspaces'),
    canvasWorkspaceProtectedPaths:[home,...['config','secrets','stores','media','extension-data','extensions'].map(name=>path.join(dataDir,name))],
+   extensionDirs:(env.WOOHAA3_EXTENSION_DIRS??'').split(',').map(s=>s.trim()).filter(Boolean),
    workspaceKey:hashKey(path.resolve(dataDir)),
    cliBin,
    log:message=>console.error(`[agent-runtime] ${message}`)

@@ -25,6 +25,12 @@ import type { HostPlugin } from "../context.js";
 import { READINESS_ORDER, ROUTE_ORDER } from "../order.js";
 import { mediaPortToTaskMediaClient } from "../../ports/adapters.js";
 import { MEDIA_STORAGE_NAMESPACE } from "../../ports/media-storage.js";
+import { createAgentRuntimeClient } from "../../agent-terminals/client.js";
+import {
+  createCliProviderDiscovery,
+  createCliProxyPptaskProvider,
+  createFileStreamMediaIngester
+} from "../../providers/cli-provider-proxy.js";
 
 /**
  * 终态任务在去重表里的上限：只防同一 taskKey 因终态后迟到写入被重复计数，不是保留策略。
@@ -75,6 +81,52 @@ export const taskPlugin: HostPlugin<{ env: Record<string, string | undefined>; m
   name: "task",
   inject: ["log", "gateway", "media", "storage", "generation", "access"],
   apply(ctx, { env, modelsConfig }) {
+    const cliMediaEnabled =
+      env.WOOHAA3_MEDIA_BACKEND !== "legacy" && Boolean(env.WOOHAA3_AGENT_RUNTIME_SOCKET?.trim());
+    const cliClient = cliMediaEnabled ? createAgentRuntimeClient(env) : null;
+    const cliDiscovery = cliClient ? createCliProviderDiscovery(cliClient) : null;
+    if (cliDiscovery) {
+      void cliDiscovery.refresh();
+      ctx.on("host/ready", () => {
+        void cliDiscovery.refresh();
+      });
+    }
+    const mediaResources = ctx.media.port().resources;
+    const ingestStagedStream = mediaResources?.writeStream
+      ? createFileStreamMediaIngester(mediaResources.writeStream.bind(mediaResources))
+      : undefined;
+    const readNonSecretProviderConfig = (providerId: string): Record<string, unknown> => {
+      const settings = ctx.get("config");
+      if (!settings) return {};
+      const prefix = `providers.${providerId}`;
+      const described = settings.describe().filter((f) => f.key.startsWith(`${prefix}.`) && !f.secret);
+      const section = settings.section(prefix);
+      const out: Record<string, unknown> = {};
+      for (const field of described) {
+        const subKey = field.key.slice(prefix.length + 1);
+        const value = section[subKey];
+        if (value !== undefined && value !== "") out[subKey] = value;
+      }
+      return out;
+    };
+    const proxyProviderFor = (
+      provider: import("@woohaa3/contracts").GenerationProvider,
+      credentialId?: string,
+      extraConfig?: Record<string, unknown>
+    ) => {
+      if (!cliClient || !cliDiscovery?.hasPlugin(provider.extensionId, provider.providerId)) {
+        return undefined;
+      }
+      return createCliProxyPptaskProvider({
+        providerId: provider.providerId,
+        extensionId: provider.extensionId,
+        client: cliClient,
+        credentialId: credentialId ?? `provider:${provider.providerId}`,
+        nonSecretConfig: { ...readNonSecretProviderConfig(provider.providerId), ...(extraConfig ?? {}) },
+        ...(ingestStagedStream ? { ingestStagedStream } : {})
+      });
+    };
+
     const task = createTaskService({
       env,
       accessRuntime: ctx.access.runtime,
@@ -85,7 +137,12 @@ export const taskPlugin: HostPlugin<{ env: Record<string, string | undefined>; m
       // Task 从提交请求传入画布作用域；扩展独立任务无作用域，仍使用主存储。
       readReferenceObject: (storageKey, scope?: StorageScope) =>
         ctx.storage.bucket(MEDIA_STORAGE_NAMESPACE, scope).get(storageKey),
-      generationProviders: () => ctx.generation.list(),
+      generationProviders: () =>
+        ctx.generation.list().map((provider) => {
+          if (!provider.available) return provider;
+          const proxied = proxyProviderFor(provider);
+          return proxied ? { ...provider, provider: proxied } : provider;
+        }),
       serviceConnections: {
         freeze: async (providerId, modelId, modelType, selected) => {
           const registry = ctx.get("application")?.service.serviceConnections();
@@ -117,6 +174,14 @@ export const taskPlugin: HostPlugin<{ env: Record<string, string | undefined>; m
           };
           await validate();
           if (!registry || !provider) throw Object.assign(new Error("来源适配器不可用"), { sourceStale: true });
+          if (cliClient && cliDiscovery?.hasPlugin(provider.extensionId, providerId)) {
+            const vaultId = reference.owner ? reference.serviceConnectionId : `provider:${providerId}`;
+            const vaultHas = await cliClient.credentialsGet?.({ id: vaultId }).then((r) => r?.credential?.credentialConfigured === true, () => false);
+            if (vaultHas) {
+              const proxied = proxyProviderFor(provider, vaultId, { baseUrl: reference.endpoint });
+              if (proxied) return proxied;
+            }
+          }
           if (!provider.serviceConnectionFactory) return provider.provider;
           try {
             const material = await registry.resolve(actor, provider.extensionId, reference);

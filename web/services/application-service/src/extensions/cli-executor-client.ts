@@ -12,6 +12,11 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import type {
+  CliCredentialImportLegacyInput,
+  CliCredentialImportLegacyResult,
+  CliCredentialRecordView,
+  CliCredentialSaveInput,
+  CliProviderPluginDescriptor,
   FollowTurnInput,
   PkgRpcMethod,
   ProcessEnsureInput,
@@ -1068,6 +1073,90 @@ class CliSocketClient implements UnifiedExecutorClient {
 
   pkgCatalogProbe(params?: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.call<Record<string, unknown>>("pkg.catalogProbe", params ?? {});
+  }
+
+  credentialsList(
+    params?: { scope?: string; providerId?: string; includeDisabled?: boolean }
+  ): Promise<{ credentials: CliCredentialRecordView[] }> {
+    return this.call<{ credentials: CliCredentialRecordView[] }>("credentials.list", stripUndefined(params ?? {}));
+  }
+
+  credentialsGet(
+    params: { id?: string; providerId?: string; scope?: string }
+  ): Promise<{ credential: CliCredentialRecordView | null }> {
+    return this.call<{ credential: CliCredentialRecordView | null }>("credentials.get", stripUndefined(params));
+  }
+
+  credentialsSave(params: CliCredentialSaveInput): Promise<{ credential: CliCredentialRecordView }> {
+    return this.call<{ credential: CliCredentialRecordView }>("credentials.save", stripUndefined(params));
+  }
+
+  credentialsDelete(params: { id: string }): Promise<{ deleted: boolean }> {
+    return this.call<{ deleted: boolean }>("credentials.delete", stripUndefined(params));
+  }
+
+  credentialsTest(
+    params: { id: string; protocol?: string; baseUrl?: string }
+  ): Promise<{ ok: boolean; status?: number; modelCount?: number; message: string }> {
+    return this.sendJsonRpc("credentials.test", stripUndefined(params), 15_000) as Promise<{
+      ok: boolean;
+      status?: number;
+      modelCount?: number;
+      message: string;
+    }>;
+  }
+
+  credentialsImportLegacy(params: CliCredentialImportLegacyInput): Promise<CliCredentialImportLegacyResult> {
+    return this.call<CliCredentialImportLegacyResult>("credentials.importLegacy", stripUndefined(params));
+  }
+
+  providerList(): Promise<{ providers: CliProviderPluginDescriptor[] }> {
+    return this.call<{ providers: CliProviderPluginDescriptor[] }>("provider.list", {});
+  }
+
+  providerReload(): Promise<{ providers: CliProviderPluginDescriptor[] }> {
+    return this.call<{ providers: CliProviderPluginDescriptor[] }>("provider.reload", {});
+  }
+
+  providerManifest(params: { provider: string }): Promise<Record<string, unknown>> {
+    return this.sendJsonRpc("provider.manifest", stripUndefined(params), 20_000) as Promise<Record<string, unknown>>;
+  }
+
+  providerCatalog(params: {
+    provider: string;
+    credentialId?: string;
+    config?: Record<string, unknown>;
+  }): Promise<Record<string, unknown>> {
+    return this.sendJsonRpc("provider.catalog", stripUndefined(params), 35_000) as Promise<Record<string, unknown>>;
+  }
+
+  providerSubmit(params: {
+    provider: string;
+    jobId?: string;
+    credentialId?: string;
+    config?: Record<string, unknown>;
+    request: Record<string, unknown>;
+  }): Promise<Record<string, unknown>> {
+    return this.sendJsonRpc("provider.submit", stripUndefined(params), 65_000) as Promise<Record<string, unknown>>;
+  }
+
+  providerStatus(params: {
+    provider?: string;
+    jobId?: string;
+    operation?: string;
+    credentialId?: string;
+    config?: Record<string, unknown>;
+  }): Promise<Record<string, unknown>> {
+    return this.sendJsonRpc("provider.status", stripUndefined(params), 35_000) as Promise<Record<string, unknown>>;
+  }
+
+  providerCancel(params: {
+    provider: string;
+    operation: string;
+    credentialId?: string;
+    config?: Record<string, unknown>;
+  }): Promise<Record<string, unknown>> {
+    return this.sendJsonRpc("provider.cancel", stripUndefined(params), 20_000) as Promise<Record<string, unknown>>;
   }
 }
 

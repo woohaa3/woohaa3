@@ -33,10 +33,28 @@ export type AgentRuntimeClient = Omit<
     | "pkgRpc"
   >,
   "terminalCreate" | "terminalList"
-> & {
-  terminalCreate(params: AgentTerminalCreateParams): Promise<Record<string, unknown>>;
-  terminalList(params?: AgentTerminalListParams): Promise<{ sessions: Record<string, unknown>[] }>;
-};
+> &
+  Partial<
+    Pick<
+      UnifiedExecutorClient,
+      | "credentialsList"
+      | "credentialsGet"
+      | "credentialsSave"
+      | "credentialsDelete"
+      | "credentialsTest"
+      | "credentialsImportLegacy"
+      | "providerList"
+      | "providerReload"
+      | "providerManifest"
+      | "providerCatalog"
+      | "providerSubmit"
+      | "providerStatus"
+      | "providerCancel"
+    >
+  > & {
+    terminalCreate(params: AgentTerminalCreateParams): Promise<Record<string, unknown>>;
+    terminalList(params?: AgentTerminalListParams): Promise<{ sessions: Record<string, unknown>[] }>;
+  };
 
 function stripUndefined(value: unknown): unknown {
   if (Array.isArray(value)) return value.map((item) => stripUndefined(item));
@@ -129,6 +147,19 @@ export function createAgentRuntimeClient(env: Record<string, string | undefined>
     terminalKill: (params) => base.terminalKill(params),
     terminalSendContext: (params) => base.terminalSendContext(params),
     pkgCatalogProbe: (params) => base.pkgCatalogProbe(params),
-    pkgRpc: (method, params) => base.pkgRpc(method, params)
+    pkgRpc: (method, params) => base.pkgRpc(method, params),
+    credentialsList: (params) => base.credentialsList(params),
+    credentialsGet: (params) => base.credentialsGet(params),
+    credentialsSave: (params) => base.credentialsSave(params),
+    credentialsDelete: (params) => base.credentialsDelete(params),
+    credentialsTest: (params) => base.credentialsTest(params),
+    credentialsImportLegacy: (params) => base.credentialsImportLegacy(params),
+    providerList: () => base.providerList(),
+    providerReload: () => base.providerReload(),
+    providerManifest: (params) => base.providerManifest(params),
+    providerCatalog: (params) => base.providerCatalog(params),
+    providerSubmit: (params) => base.providerSubmit(params),
+    providerStatus: (params) => base.providerStatus(params),
+    providerCancel: (params) => base.providerCancel(params)
   };
 }

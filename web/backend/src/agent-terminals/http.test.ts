@@ -457,4 +457,60 @@ describe("agent terminal http", () => {
     expect(toolGrants.authorize({ token: issued!.token, tool: "edit_world_camera" })).toEqual({ ok: true });
     expect(toolGrants.authorize({ token: issued!.token, tool: "read_world_resource" })).toEqual({ ok: true });
   });
+
+  it("omits plaintext apiKey and passes credentialId when woohaa3-cli vault already holds the credential", async () => {
+    const created = vi.fn(async (params: Record<string, unknown>) => ({ sessionId: "term-vault-1", ...params, state: "live" }));
+    const credentialsGet = vi.fn(async ({ id }: { id: string }) => ({
+      credential: {
+        id,
+        scope: "personal" as const,
+        kind: "api",
+        providerId: "openai",
+        name: "OpenAI",
+        endpoints: [{ protocol: "responses", baseUrl: "https://api.example.com/v1" }],
+        enabled: true,
+        credentialConfigured: true,
+        maskedKey: "sk-****cret",
+        configRevision: 3,
+        credentialEpoch: 2
+      }
+    }));
+    const registry = {
+      get: vi.fn(async () => connection()),
+      resolve: vi.fn(async () => ({
+        secret: "resolved-secret-must-stay-in-vault",
+        endpoint: "https://api.example.com/v1",
+        configRevision: 3,
+        credentialEpoch: 2
+      }))
+    };
+    const base = await serve({
+      client: { terminalCreate: created, credentialsGet } as never,
+      store: createAgentTerminalStore({ filePath: "/tmp/unused-agent-tools.json" }),
+      registry,
+      actorFor: async () => ({ owner: "dev-admin", administrator: true, canUseSite: true }),
+      originGuard: () => ({ ok: true })
+    });
+    const response = await fetch(`${base}/api/agent-terminals`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        toolId: "codex",
+        serviceConnectionId: "src-1",
+        model: "gpt-5"
+      })
+    });
+    expect(response.status).toBe(201);
+    expect(credentialsGet).toHaveBeenCalledWith({ id: "src-1" });
+    const params = created.mock.calls[0]?.[0] as {
+      providerInjection?: { credentialId?: string; apiKey?: string; baseUrl?: string; wireApi?: string };
+    };
+    expect(params.providerInjection).toMatchObject({
+      credentialId: "src-1",
+      baseUrl: "https://api.example.com/v1",
+      wireApi: "openai-responses"
+    });
+    expect(params.providerInjection?.apiKey).toBeUndefined();
+    expect(JSON.stringify(params)).not.toContain("resolved-secret-must-stay-in-vault");
+  });
 });

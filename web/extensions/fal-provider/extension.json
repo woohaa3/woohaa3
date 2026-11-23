@@ -3,8 +3,9 @@
   "extensionId": "fal-provider",
   "metadata": { "module": "./shared", "export": "FAL_PLUGIN_METADATA", "order": 28 },
   "hostPlugin": { "module": "./backend", "factory": "createFalProviderPlugin", "features": ["provider"], "order": 18 },
+  "providerPlugin": { "protocol": "woohaa3-provider-v1", "runtime": "node", "entry": "provider-dist/entry.mjs", "configPrefix": "providers.fal" },
   "icon": { "asset": "./assets/icon.png" },
-  "version": "1.0.2",
+  "version": "1.1.0",
   "engines": {
     "hostAbi": "^1.0.0",
     "sdkAbi": "^1.0.0",

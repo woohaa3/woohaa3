@@ -12,7 +12,7 @@ import path from "node:path";
 import { EXTENSION_DESCRIPTOR_NAME, ExtensionScanError } from "./extension-scan.mjs";
 
 export const EXTENSION_DESCRIPTOR_SCHEMA_VERSION = 1;
-export const EXTENSION_DESCRIPTOR_TOP_LEVEL_KEYS = ["schemaVersion", "extensionId", "version", "engines", "migrate", "site", "backend", "bootstrap", "metadata", "publicRoutes", "hostPlugin", "canvasContent", "content", "icon", "required"];
+export const EXTENSION_DESCRIPTOR_TOP_LEVEL_KEYS = ["schemaVersion", "extensionId", "version", "engines", "migrate", "site", "backend", "bootstrap", "metadata", "publicRoutes", "hostPlugin", "providerPlugin", "canvasContent", "content", "icon", "required"];
 export const EXTENSION_CAPABILITY_KINDS = ["capability", "handler"];
 export const EXTENSION_CAPABILITY_AUTH = ["public", "authenticated"];
 export const EXTENSION_ROUTE_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
@@ -447,6 +447,36 @@ export function validateExtensionDescriptor(value) {
       }
       if (hostPlugin.order !== undefined && !Number.isFinite(hostPlugin.order)) errors.push("hostPlugin.order 必须是数字");
       if (hostPlugin.optional !== undefined && typeof hostPlugin.optional !== "boolean") errors.push("hostPlugin.optional 必须是布尔值");
+    }
+  }
+
+  /**
+   * 独立 Provider 插件声明（`woohaa3-provider-v1`）：供 `woohaa3-cli` daemon 进程外发现与加载。
+   */
+  const providerPlugin = value.providerPlugin;
+  if (providerPlugin !== undefined) {
+    if (!isPlainObject(providerPlugin)) {
+      errors.push("providerPlugin 必须是对象");
+    } else {
+      for (const key of unknownKeys(providerPlugin, ["protocol", "runtime", "entry", "configPrefix"])) {
+        errors.push(`providerPlugin 未知字段：${key}`);
+      }
+      if (providerPlugin.protocol !== "woohaa3-provider-v1") {
+        errors.push("providerPlugin.protocol 必须是 woohaa3-provider-v1");
+      }
+      if (!["node", "native", "python"].includes(providerPlugin.runtime)) {
+        errors.push("providerPlugin.runtime 必须是 node / native / python");
+      }
+      if (
+        !isNonEmptyString(providerPlugin.entry) ||
+        path.isAbsolute(providerPlugin.entry) ||
+        providerPlugin.entry.split(/[\\/]+/).includes("..")
+      ) {
+        errors.push("providerPlugin.entry 必须是包内相对路径且不能包含 ..");
+      }
+      if (providerPlugin.configPrefix !== undefined && !isNonEmptyString(providerPlugin.configPrefix)) {
+        errors.push("providerPlugin.configPrefix 必须是非空字符串");
+      }
     }
   }
 

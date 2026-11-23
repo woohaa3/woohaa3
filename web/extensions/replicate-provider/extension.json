@@ -3,8 +3,9 @@
   "extensionId": "replicate-provider",
   "metadata": { "module": "./shared", "export": "REPLICATE_PLUGIN_METADATA", "order": 27 },
   "hostPlugin": { "module": "./backend", "factory": "createReplicateProviderPlugin", "features": ["provider"], "order": 17 },
+  "providerPlugin": { "protocol": "woohaa3-provider-v1", "runtime": "node", "entry": "provider-dist/entry.mjs", "configPrefix": "providers.replicate" },
   "icon": { "asset": "./assets/icon.png" },
-  "version": "1.0.2",
+  "version": "1.1.0",
   "engines": {
     "hostAbi": "^1.0.0",
     "sdkAbi": "^1.0.0",

@@ -1,6 +1,6 @@
 {
   "name": "@woohaa3/extension-sdpppx-provider",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "SDPPPX 接入：宿主侧微信扫码登录、租户模板生成 Provider、参考素材上传与异步任务。",
@@ -22,13 +22,14 @@
     "dist",
     "backend-dist",
     "browser-dist",
+    "provider-dist",
     "assets",
     "src",
     "extension.json"
   ],
   "scripts": {
     "build": "pnpm run build:node && pnpm run build:backend",
-    "build:node": "node ../../scripts/build-package.mjs --entry src/frontend/index.ts --outdir dist --platform browser --entry-name frontend && node ../../scripts/build-package.mjs --entry src/backend.ts --outdir dist --platform node --entry-name backend && node ../../scripts/build-package.mjs --entry src/shared.ts --outdir dist --platform neutral --entry-name shared",
+    "build:node": "node ../../scripts/build-package.mjs --entry src/frontend/index.ts --outdir dist --platform browser --entry-name frontend && node ../../scripts/build-package.mjs --entry src/backend.ts --outdir dist --platform node --entry-name backend && node ../../scripts/build-package.mjs --entry src/shared.ts --outdir dist --platform neutral --entry-name shared && node ../../scripts/build-package.mjs --entry src/provider-plugin.ts --outdir provider-dist --platform node --entry-name entry --out-ext .mjs",
     "build:backend": "node ../../scripts/build-extension-backend.mjs",
     "build:browser": "node ../../scripts/build-extension-browser.mjs",
     "typecheck": "tsc --noEmit",

@@ -51,3 +51,7 @@
 ## 2.3.4
 
 - 2026-11-22 `2.3.4`（上一版 `2.3.3`）：fix(local-agent,backend): speak JSON-RPC 2.0 to woohaa3-cli proc.ensure, settle both runId/requestId spatial leases, bump local-agent to 0.2.1
+
+## 2.4.0
+
+- 2026-11-22 `2.4.0`（上一版 `2.3.4`）：新增 woohaa3-provider-v1 进程外插件入口（provider-dist/entry.mjs），接入 woohaa3-cli 统一媒体执行与加密凭据金库

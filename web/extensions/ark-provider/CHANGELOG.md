@@ -34,3 +34,7 @@
 - 2026-11-16 `1.1.2`（上一版 `1.1.1`）：fix(layer-decomposition): 图层拆分不再下发 `background`
   - fix：上游实测 `background` 与 `layer_decomposition` 互斥（`The parameter background ... is not supported with layer_decomposition`，400），拆分开启时整个字段不下发，此前带 `background: transparent` 的请求必然失败
   - fix：图层拆分开启时隐藏「背景」控件，不再摆一个注定报错的选项；旧草稿里残留的 `background` 也不会触发报错
+
+## 1.2.0
+
+- 2026-11-22 `1.2.0`（上一版 `1.1.2`）：新增 woohaa3-provider-v1 进程外插件入口（provider-dist/entry.mjs），接入 woohaa3-cli 统一媒体执行与加密凭据金库

@@ -159,6 +159,7 @@ export function readRuntimeIdentity(runtimeDir) {
  *   expectedRuntimeBuild?: string,
  *   canvasWorkspaceRoot?: string,
  *   canvasWorkspaceProtectedPaths?: string[],
+ *   extensionDirs?: string[],
  *   rpc?: typeof supervisorRpc,
  *   spawnProcess?: typeof spawn,
  *   stopRuntime?: () => Promise<void>,
@@ -177,6 +178,7 @@ export function createAgentSupervisorHost({
 	expectedRuntimeBuild = null,
 	canvasWorkspaceRoot = null,
 	canvasWorkspaceProtectedPaths = [],
+	extensionDirs = null,
 	rpc = supervisorRpc,
 	spawnProcess = spawn,
 	stopRuntime = null,
@@ -269,6 +271,31 @@ export function createAgentSupervisorHost({
 			for (const p of canvasWorkspaceProtectedPaths) {
 				cliArgs.push("--protected-path", p);
 			}
+		}
+		const resolvedExtDirs = (() => {
+			const list = [];
+			const seen = new Set();
+			const addDir = (raw) => {
+				if (typeof raw !== "string" || !raw.trim()) return;
+				const abs = path.isAbsolute(raw.trim()) ? path.resolve(raw.trim()) : path.resolve(root, raw.trim());
+				if (seen.has(abs)) return;
+				if (!fs.existsSync(abs)) return;
+				seen.add(abs);
+				list.push(abs);
+			};
+			if (Array.isArray(extensionDirs) && extensionDirs.length > 0) {
+				for (const d of extensionDirs) addDir(d);
+			} else {
+				const rawEnv = process.env.WOOHAA3_EXTENSION_DIRS;
+				if (typeof rawEnv === "string" && rawEnv.trim()) {
+					for (const part of rawEnv.split(",")) addDir(part);
+				}
+				addDir(path.join(root, "web", "extensions"));
+			}
+			return list;
+		})();
+		for (const dir of resolvedExtDirs) {
+			cliArgs.push("--ext-dir", dir);
 		}
 
 		const child = spawnProcess(bin, cliArgs, {

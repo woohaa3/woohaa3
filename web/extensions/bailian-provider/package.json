@@ -1,6 +1,6 @@
 {
   "name": "@woohaa3/extension-bailian-provider",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "阿里云百炼（Model Studio / DashScope）生图 Provider：通义万相与 Qwen-Image 系列，支持文生图与参考图编辑。",
@@ -16,12 +16,13 @@
   },
   "files": [
     "dist",
+    "provider-dist",
     "src",
     "extension.json",
     "assets"
   ],
   "scripts": {
-    "build": "node ../../scripts/build-package.mjs --entry src/backend.ts --outdir dist --platform node --entry-name backend && node ../../scripts/build-package.mjs --entry src/shared.ts --outdir dist --platform neutral --entry-name shared",
+    "build": "node ../../scripts/build-package.mjs --entry src/backend.ts --outdir dist --platform node --entry-name backend && node ../../scripts/build-package.mjs --entry src/shared.ts --outdir dist --platform neutral --entry-name shared && node ../../scripts/build-package.mjs --entry src/provider-plugin.ts --outdir provider-dist --platform node --entry-name entry --out-ext .mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

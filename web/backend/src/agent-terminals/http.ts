@@ -673,6 +673,15 @@ async function createTerminal(
       userPrompt: rawInitial
     })
     : rawInitial;
+  let vaultHasCredential = false;
+  if (provider && deps.client.credentialsGet) {
+    try {
+      const checked = await deps.client.credentialsGet({ id: provider.serviceConnectionId });
+      vaultHasCredential = checked?.credential?.credentialConfigured === true;
+    } catch {
+      vaultHasCredential = false;
+    }
+  }
   let session: Record<string, unknown>;
   try {
     session = await deps.client.terminalCreate({
@@ -690,10 +699,12 @@ async function createTerminal(
       ...(mcpIssued ? { mcp: mcpIssued.mcp } : {}),
       ...(provider ? {
         providerInjection: {
+          credentialId: provider.serviceConnectionId,
           serviceConnectionId: provider.serviceConnectionId,
           wireApi: provider.wireApi,
           baseUrl: provider.baseUrl,
-          apiKey: provider.apiKey,
+          // 金库已持有加密凭据时不再经 IPC 透传明文 apiKey，由 woohaa3-cli 进程内直接解封。
+          ...(!vaultHasCredential ? { apiKey: provider.apiKey } : {}),
           ...(provider.model ? { model: provider.model } : {})
         }
       } : {}),

@@ -275,19 +275,31 @@ export function translateRunningHubParameters(
   const spec = seedreamSpecOfCard(card);
   if (!pixelsMapped(spec, upstream)) return fields;
 
+  const hasExplicitAspectRatio = aspectRatio !== undefined && !isAdaptiveParameterValue(aspectRatio);
+  delete fields.aspectRatio;
+  delete fields.ratio;
+
+  // RunningHub 全系 Seedream 上游约定：`resolution` 优先级高于 `width`/`height`，
+  // 只要同时传入 `resolution`，上游就会忽略 `width`/`height` 自由决定宽高比（例如 1:1 变成 1424x800）。
+  // 因此：显式指定比例时只传 `width`/`height` 并删掉 `resolution`；自适应（auto）时只保留 `resolution`。
+  if (!hasExplicitAspectRatio && fields.resolution !== undefined) {
+    delete fields.width;
+    delete fields.height;
+    return fields;
+  }
+
   const tier = tierOf(spec, fields.resolution);
   const pixel = seedreamPixelSize(
     spec,
-    aspectRatio !== undefined && !isAdaptiveParameterValue(aspectRatio) ? aspectRatio : "1:1",
+    hasExplicitAspectRatio ? aspectRatio : "1:1",
     tier
   );
-  delete fields.aspectRatio;
-  delete fields.ratio;
   if (pixel === undefined) return fields;
   const [width, height] = pixel.split("x").map((value) => Number(value));
   if (Number.isFinite(width) && Number.isFinite(height)) {
     fields.width = width;
     fields.height = height;
+    delete fields.resolution;
   }
   return fields;
 }

@@ -19,3 +19,28 @@ export {
   type ModelRefreshResult
 } from "./model-refresh.js";
 export { createProviderLifecycleFetch } from "./lifecycle-fetch.js";
+export {
+  PROVIDER_PROTOCOL_V1,
+  handleProviderPluginMessage,
+  runProviderPluginStdio,
+  writeStagedArtifact,
+  type ProviderPluginArtifactRef,
+  type ProviderPluginDefinition,
+  type ProviderPluginModelDesc,
+  type ProviderPluginStatusResult,
+  type ProviderPluginSubmitRequest,
+  type ProviderPluginSubmitResult
+} from "./stdio-plugin.js";
+export {
+  BYTES_BASE64_MARKER,
+  PPTASK_RESULT_MEDIA_TYPE,
+  STAGED_FILE_MARKER,
+  adaptPptaskProviderToPlugin,
+  decodeBytesFromRpc,
+  encodeBytesForRpc,
+  type PptaskAdapterModelType,
+  type PptaskLikeModel,
+  type PptaskLikeProvider,
+  type PptaskPluginAdapterOptions,
+  type StagedVideoMediaWriter
+} from "./pptask-plugin-adapter.js";
