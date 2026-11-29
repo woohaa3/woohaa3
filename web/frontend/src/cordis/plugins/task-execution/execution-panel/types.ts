@@ -321,22 +321,31 @@ export const VIDEO_MODEL_CONFIG: ExecutionPanelModelConfig = {
 	],
 	defaultModel: "seedance2_5",
 	parameterSchemaByModel: {
+		// Seedance 2.5 的「跟随输入」类任务（首帧 / 编辑 / 延长）只接受自适应比例，固定比例会
+		// 创建成功、跑起来才异步失败（InvalidParameter.TaskTypeConstraint）。所以兜底默认给自适应，
+		// 时长按 2.5 的 4–30 秒（2.0 是 4–15 秒）。
 		seedance2_5: [
 			{
 				key: "ratio",
 				label: "画幅比例",
 				type: "select",
 				options: [
+					{ value: "adaptive", label: "自适应" },
 					{ value: "16:9", label: "16:9" },
 					{ value: "9:16", label: "9:16" },
+					{ value: "1:1", label: "1:1" },
+					{ value: "4:3", label: "4:3" },
+					{ value: "3:4", label: "3:4" },
+					{ value: "21:9", label: "21:9" },
 				],
-				defaultValue: "16:9",
+				defaultValue: "adaptive",
 			},
 			{
 				key: "resolution",
 				label: "分辨率",
 				type: "select",
 				options: [
+					{ value: "480p", label: "480p" },
 					{ value: "720p", label: "720p" },
 					{ value: "1080p", label: "1080p" },
 				],
@@ -347,8 +356,8 @@ export const VIDEO_MODEL_CONFIG: ExecutionPanelModelConfig = {
 				label: "时长",
 				control: "slider",
 				type: "number",
-				minimum: 2,
-				maximum: 12,
+				minimum: 4,
+				maximum: 30,
 				step: 1,
 				unit: "秒",
 				defaultValue: 5,
@@ -366,18 +375,23 @@ export const VIDEO_MODEL_CONFIG: ExecutionPanelModelConfig = {
 				label: "画幅比例",
 				type: "select",
 				options: [
+					{ value: "adaptive", label: "自适应" },
 					{ value: "16:9", label: "16:9" },
 					{ value: "9:16", label: "9:16" },
+					{ value: "1:1", label: "1:1" },
+					{ value: "4:3", label: "4:3" },
+					{ value: "3:4", label: "3:4" },
+					{ value: "21:9", label: "21:9" },
 				],
-				defaultValue: "16:9",
+				defaultValue: "adaptive",
 			},
 			{
 				key: "durationSeconds",
 				label: "时长",
 				control: "slider",
 				type: "number",
-				minimum: 2,
-				maximum: 12,
+				minimum: 4,
+				maximum: 15,
 				step: 1,
 				unit: "秒",
 				defaultValue: 5,
@@ -385,8 +399,8 @@ export const VIDEO_MODEL_CONFIG: ExecutionPanelModelConfig = {
 		],
 	},
 	defaultsByModel: {
-		seedance2_5: { ratio: "16:9", resolution: "720p", durationSeconds: 5, generateAudio: true },
-		seedance2_0: { ratio: "16:9", durationSeconds: 5 },
+		seedance2_5: { ratio: "adaptive", resolution: "720p", durationSeconds: 5, generateAudio: true },
+		seedance2_0: { ratio: "adaptive", durationSeconds: 5 },
 	},
 };
 

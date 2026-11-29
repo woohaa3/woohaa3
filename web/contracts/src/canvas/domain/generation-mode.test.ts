@@ -27,6 +27,15 @@ const BINDINGS: CanvasTaskInputBinding[] = [
     mediaTypes: ["video/mp4"],
     maxItems: 1,
     valueFormat: "url"
+  },
+  {
+    field: "referenceVideos",
+    semantic: "reference-video",
+    roles: ["reference_video"],
+    mediaKinds: ["video"],
+    mediaTypes: ["video/mp4"],
+    maxItems: 10,
+    valueFormat: "url"
   }
 ];
 
@@ -36,6 +45,8 @@ describe("readGenerationMode", () => {
     expect(readGenerationMode({})).toBe("omni_reference");
     expect(readGenerationMode({ generationMode: "bogus" })).toBe("omni_reference");
     expect(readGenerationMode({ generationMode: "first_last_frame" })).toBe("first_last_frame");
+    expect(readGenerationMode({ generationMode: "edit_video" })).toBe("edit_video");
+    expect(readGenerationMode({ generationMode: "extend_video" })).toBe("extend_video");
   });
 });
 
@@ -125,6 +136,44 @@ describe("validateGenerationModeInputs", () => {
       [] // 无 bindings
     );
     expect(reasons.some((reason) => reason.includes("不接受 first_frame"))).toBe(true);
+  });
+});
+
+describe("extend_video（视频延长）", () => {
+  it("要求至少一个 reference_video", () => {
+    expect(
+      validateGenerationModeInputs("extend_video", [], BINDINGS).some((reason) =>
+        reason.includes("至少一个 reference_video")
+      )
+    ).toBe(true);
+    expect(
+      validateGenerationModeInputs(
+        "extend_video",
+        [{ role: "reference_video", mediaKind: "video" }],
+        BINDINGS
+      )
+    ).toEqual([]);
+  });
+
+  it("拒绝首帧/尾帧角色：延长任务的输出比例跟随被延长的视频", () => {
+    const reasons = validateGenerationModeInputs(
+      "extend_video",
+      [
+        { role: "reference_video", mediaKind: "video" },
+        { role: "first_frame", mediaKind: "image" }
+      ],
+      BINDINGS
+    );
+    expect(reasons.some((reason) => reason.includes("不接受 first_frame"))).toBe(true);
+  });
+
+  it("模型不接受 reference_video 时阻止", () => {
+    const reasons = validateGenerationModeInputs(
+      "extend_video",
+      [{ role: "reference_video", mediaKind: "video" }],
+      []
+    );
+    expect(reasons.some((reason) => reason.includes("不接受 reference_video"))).toBe(true);
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { findAdaptiveOption, referenceInputCapabilityFromDescription } from '@woohaa3/contracts';
+import { BUILTIN_PRESET_CARDS, findAdaptiveOption, referenceInputCapabilityFromDescription } from '@woohaa3/contracts';
 import {
   ARK_CATALOG,
   ARK_SEEDREAM_5_5_MODEL,
@@ -54,6 +54,29 @@ describe('Ark catalog', () => {
     expect(nextProps.resolution.enum.map((item: { value: string }) => item.value)).not.toContain('4k');
     expect(nextProps.urls.maxItems).toBe(30);
     expect(nextProps.audioUrls.maxItems).toBe(10);
+  });
+
+  it('exposes 视频延长 only on 2.5 and hides the ratio control there', () => {
+    const props = describeArkModel(SEEDANCE_25).inputSchema?.properties as Record<string, any>;
+    expect(props.generationMode.enum.map((item: { value: string }) => item.value)).toContain('extend_video');
+    expect(props.ratio['x-hidden-when']).toEqual(
+      expect.arrayContaining([{ field: 'generationMode', equals: 'extend_video' }]),
+    );
+    const twoProps = describeArkModel(SEEDANCE_20).inputSchema?.properties as Record<string, any>;
+    expect(twoProps.generationMode.enum.map((item: { value: string }) => item.value)).not.toContain('extend_video');
+  });
+
+  it('keeps the catalog in sync with the Seedance 2.5 model card', () => {
+    // 卡片是模型能力的声明处，目录是执行侧的投影：两处漂移会变成「面板能选、提交才报错」。
+    const card = BUILTIN_PRESET_CARDS.find((entry) => entry.id === 'seedance-2.5');
+    expect(card).toBeTruthy();
+    const cardModes = (card!.narrow?.generationMode as { enum: Array<{ value: string }> }).enum
+      .map((entry) => entry.value);
+    const props = describeArkModel(SEEDANCE_25).inputSchema?.properties as Record<string, any>;
+    expect(props.generationMode.enum.map((item: { value: string }) => item.value)).toEqual(cardModes);
+    expect(props.urls.maxItems).toBe(card!.limits?.references?.image?.max);
+    expect(props.videoUrls.maxItems).toBe(card!.limits?.references?.video?.max);
+    expect(props.audioUrls.maxItems).toBe(card!.limits?.references?.audio?.max);
   });
 
   it('marks video ratio/resolution and sequential image size with shared semantics', () => {
@@ -174,12 +197,38 @@ describe('Seedance request body', () => {
     ]);
   });
 
-  it('edit mode forces duration -1 and adaptive ratio', () => {
+  it('edit mode forces duration -1, adaptive ratio and requires a reference video', () => {
     expect(buildSeedanceCreateBody(SEEDANCE_25, {
       prompt: '改成夜晚',
       generationMode: 'edit_video',
+      videoUrls: ['https://cdn/ref.mp4'],
+      ratio: '16:9',
       durationSeconds: 10,
     })).toMatchObject({ duration: -1, ratio: 'adaptive', omni_reference_task_type: 'edit' });
+    expect(() => buildSeedanceCreateBody(SEEDANCE_25, {
+      prompt: '改成夜晚',
+      generationMode: 'edit_video',
+    })).toThrow(/视频编辑需要至少一段参考视频/);
+  });
+
+  it('extend mode declares the task type so Ark validates it at submit time', () => {
+    expect(buildSeedanceCreateBody(SEEDANCE_25, {
+      prompt: '延续这段视频的最后 5 秒',
+      generationMode: 'extend_video',
+      videoUrls: ['https://cdn/ref.mp4'],
+      ratio: '16:9',
+      durationSeconds: 8,
+    })).toMatchObject({ duration: 8, ratio: 'adaptive', omni_reference_task_type: 'extend' });
+    expect(() => buildSeedanceCreateBody(SEEDANCE_25, {
+      prompt: '延续这段视频的最后 5 秒',
+      generationMode: 'extend_video',
+    })).toThrow(/视频延长需要至少一段参考视频/);
+  });
+
+  it('forces the adaptive ratio for frame roles on 2.5 but keeps the choice on 2.0', () => {
+    const frames = { urls: [{ url: 'asset://img-1', role: 'first_frame' }], ratio: '16:9' };
+    expect(buildSeedanceCreateBody(SEEDANCE_25, { prompt: 'p', ...frames })).toMatchObject({ ratio: 'adaptive' });
+    expect(buildSeedanceCreateBody(SEEDANCE_20, { prompt: 'p', ...frames })).toMatchObject({ ratio: '16:9' });
   });
 
   it('rejects a non-https image and an empty text-to-video prompt', () => {

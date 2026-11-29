@@ -15,7 +15,20 @@ export const ARK_SEEDREAM_5_5_MODEL = 'doubao-seedream-5-5-261028';
 
 export type ArkKind = 'language' | 'image' | 'video';
 export type ArkImageFamily = 'pro' | 'sequential';
-export type ArkVideoMode = 'omni_reference' | 'first_last_frame' | 'edit_video' | 'first_frame';
+/**
+ * 视频任务类型。
+ *
+ * Seedance 2.5 新增了 `omni_reference_task_type`（默认 `auto`）：不显式声明时由模型按提示词
+ * 判定任务类型，参数与判出的类型不兼容只能在**任务创建之后**异步失败
+ * （`InvalidParameter.TaskTypeConstraint`）。`edit_video` / `extend_video` 会把类型显式声明出去，
+ * 校验提前到提交阶段（创建即 400，不占并发、不计费）。
+ */
+export type ArkVideoMode =
+  | 'omni_reference'
+  | 'first_last_frame'
+  | 'edit_video'
+  | 'extend_video'
+  | 'first_frame';
 
 /**
  * Ark 图片模型的**端点形状**：走哪种请求形态、支不支持图层拆分。
@@ -69,7 +82,8 @@ const SEEDANCE_25: ArkVideoSpec = {
   maxVideos: 10,
   maxAudios: 10,
   audioOnly: true,
-  modes: ['omni_reference', 'first_last_frame', 'edit_video'],
+  // 视频延长（extend）是 2.5 才有的任务类型：显式声明后 ratio 必须 adaptive，校验发生在提交阶段。
+  modes: ['omni_reference', 'first_last_frame', 'edit_video', 'extend_video'],
   generateAudio: true,
 };
 

@@ -172,6 +172,31 @@ describe("家族优先于类型预设", () => {
     expect(veo.enum.map((entry) => entry.value)).toEqual(["720p", "1080p"]);
   });
 
+  it("Seedance 2.5 声明视频延长，并在跟随输入的模式下隐藏比例", () => {
+    const properties = propertiesOf(composePresetCard(cardById("seedance-2.5")).model);
+    const mode = properties.generationMode as { enum: Array<{ value: string; label: string }> };
+    expect(mode.enum.map((entry) => entry.value)).toEqual([
+      "omni_reference",
+      "first_last_frame",
+      "edit_video",
+      "extend_video"
+    ]);
+    expect(mode.enum.map((entry) => entry.label)).toContain("视频延长");
+    // 2.5 的「跟随输入」类任务只接受自适应比例：固定比例会在轮询阶段被上游判失败。
+    expect(properties.aspectRatio["x-hidden-when"]).toEqual(
+      expect.arrayContaining([{ field: "generationMode", equals: "extend_video" }])
+    );
+    // 延长任务的时长由用户选（4–30 秒），只隐藏比例。
+    expect(properties.durationSeconds).toMatchObject({ minimum: 4, maximum: 30 });
+    // 2.5 才有 mov（yuv444p + PCM，编辑/延长推荐），2.0 只给 mp4。
+    expect((properties.outputFormat as { enum: Array<{ value: string }> }).enum.map((entry) => entry.value))
+      .toEqual(["mp4", "mov"]);
+    // 2.0 没有延长：同一套卡片体系里必须分开声明。
+    const two = propertiesOf(composePresetCard(cardById("seedance-2.0")).model);
+    const twoMode = two.generationMode as { enum: Array<{ value: string }> };
+    expect(twoMode.enum.map((entry) => entry.value)).not.toContain("extend_video");
+  });
+
   it("未识别家族退回类型预设（通用卡片只有遗留的两个文本框）", () => {
     const { model } = composePresetCard(cardById("video-generic"));
     expect(projectParameterKeys(model)).toEqual(["seconds", "size"]);

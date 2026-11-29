@@ -34,3 +34,13 @@
 - 2026-11-16 `1.1.2`（上一版 `1.1.1`）：fix(layer-decomposition): 图层拆分不再下发 `background`
   - fix：上游实测 `background` 与 `layer_decomposition` 互斥（`The parameter background ... is not supported with layer_decomposition`，400），拆分开启时整个字段不下发，此前带 `background: transparent` 的请求必然失败
   - fix：图层拆分开启时隐藏「背景」控件，不再摆一个注定报错的选项；旧草稿里残留的 `background` 也不会触发报错
+
+## 1.2.0
+
+- 2026-11-29 `1.2.0`（上一版 `1.1.2`）：feat(seedance-2.5): 视频延长模式与提交前参数预检
+  - feat：Seedance 2.5 新增「视频延长」模式，显式下发 `omni_reference_task_type: extend`。此前不声明类型（`auto`）时，模型按提示词把任务判成「延长」而请求带固定比例，只能在任务创建**之后**异步失败（`InvalidParameter.TaskTypeConstraint`）；显式声明后校验提前到提交阶段（创建即 400，不占并发、不计费）
+  - fix：2.5 的首帧 / 尾帧角色（`first_frame` / `last_frame`）一律下发 `ratio: adaptive`——这类任务的输出比例跟随输入，固定比例必然被上游拒
+  - fix：编辑模式补「需要至少一段参考视频」的提交前预检；延长模式同样要求至少一段参考视频
+  - feat：模式选择器对 2.5 多一项「视频延长」，并在该模式下隐藏比例控件
+  - feat：Seedance 2.5 模型卡片（`cards/video/ark/seedance-2.5.ts`）同步声明四种模式与 mov 输出，
+    并在首尾帧 / 编辑 / 延长三档隐藏比例；新增一条单测锁定「卡片 ↔ Ark 目录」的模式与参考上限不漂移

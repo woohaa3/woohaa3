@@ -14,6 +14,7 @@ const MODE_LABELS: Record<ArkVideoMode, string> = {
   omni_reference: '全能参考',
   first_last_frame: '首尾帧',
   edit_video: '视频编辑',
+  extend_video: '视频延长',
   first_frame: '首帧',
 };
 
@@ -27,6 +28,13 @@ type Reference = { url: string; role: string };
  * content 顺序：text → image_url → video_url → audio_url。
  * 图片接受 `asset://` 或 HTTPS；视频和音频必须是 HTTPS。
  * 时长区间含两端。编辑模式时长为 -1、比例为 adaptive。
+ *
+ * Seedance 2.5 的 `omni_reference_task_type` 默认 `auto`：不声明类型时由模型按提示词判定，
+ * 判出的类型与参数不兼容只会**在任务创建之后异步失败**（`InvalidParameter.TaskTypeConstraint`，
+ * 例如被判成「延长」却带了固定比例）。所以这里做两件事：
+ * 1. 能确定的类型显式声明（编辑 → `edit`，延长 → `extend`），让校验发生在提交阶段；
+ * 2. 「跟随输入」的任务（首帧 / 首尾帧 / 编辑 / 延长）一律下发 `ratio: adaptive`，
+ *    不给上游留下必然 400 的组合。
  */
 export function buildSeedanceCreateBody(
   modelId: string,
@@ -52,6 +60,13 @@ export function buildSeedanceCreateBody(
     throw new Error('该模型不能只传音频，需要至少一张参考图或一段参考视频');
   }
 
+  const editing = mode === 'edit_video';
+  const extending = mode === 'extend_video';
+  // 编辑 / 延长都要有一段参考视频；没有视频时上游只能等任务跑起来才报错，这里提前拦。
+  if ((editing || extending) && videoRefs.length === 0) {
+    throw new Error(editing ? '视频编辑需要至少一段参考视频' : '视频延长需要至少一段参考视频');
+  }
+
   const content: Array<Record<string, unknown>> = [];
   if (prompt) content.push({ type: 'text', text: prompt });
   for (const reference of imageRefs) {
@@ -70,13 +85,15 @@ export function buildSeedanceCreateBody(
     content.push({ type: 'audio_url', role: 'reference_audio', audio_url: { url: reference.url } });
   }
 
-  const editing = mode === 'edit_video';
   const duration = readDuration(input, spec, editing);
+  // 2.5 的首帧类任务（content 里带 first_frame / last_frame）同样「跟随输入」，比例只能是 adaptive。
+  const framesFollowInput = spec.family === 'seedance-2.5'
+    && imageRefs.some((reference) => reference.role === 'first_frame' || reference.role === 'last_frame');
   const body: Record<string, unknown> = {
     model: modelId,
     content,
     duration,
-    ratio: editing || mode === 'first_last_frame'
+    ratio: editing || extending || mode === 'first_last_frame' || framesFollowInput
       ? 'adaptive'
       : enumValue(input.ratio ?? input.aspect_ratio ?? input.aspectRatio, VIDEO_RATIOS, 'adaptive'),
     resolution: explicitEnum(input.resolution, spec.resolutions, '720p', '分辨率'),
@@ -89,6 +106,7 @@ export function buildSeedanceCreateBody(
   if (typeof input.cameraFixed === 'boolean') body.camera_fixed = input.cameraFixed;
   if (input.returnLastFrame === true) body.return_last_frame = true;
   if (editing) body.omni_reference_task_type = 'edit';
+  else if (extending) body.omni_reference_task_type = 'extend';
   const format = input.output_format ?? input.outputFormat;
   if (format === 'mp4' || format === 'mov') {
     if (!(spec.formats as readonly string[]).includes(format)) {
@@ -105,6 +123,7 @@ export function describeArkVideo(modelId: string, model: ArkCatalogModel): Pptas
   const hideRatio = [
     ...(spec.modes.includes('edit_video') ? [{ field: 'generationMode', equals: 'edit_video' }] : []),
     ...(spec.modes.includes('first_last_frame') ? [{ field: 'generationMode', equals: 'first_last_frame' }] : []),
+    ...(spec.modes.includes('extend_video') ? [{ field: 'generationMode', equals: 'extend_video' }] : []),
   ];
   const properties: Record<string, unknown> = {
     prompt: { type: 'string', title: '提示词', 'x-component': 'Input.TextArea' },
