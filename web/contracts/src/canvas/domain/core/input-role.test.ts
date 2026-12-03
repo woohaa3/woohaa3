@@ -35,4 +35,11 @@ describe("3D 节点参考角色推断（任务 1.1）", () => {
     expect(infer("video", "video")).toBe("reference_video");
     expect(infer("image", "video")).toBe("reference_image");
   });
+
+  it("音频生成节点接受视频、图片、音频与文本参考", () => {
+    expect(infer("video", "audio")).toBe("reference_video");
+    expect(infer("image", "audio")).toBe("reference_image");
+    expect(infer("audio", "audio")).toBe("voice_sample");
+    expect(infer("text", "audio")).toBe("text_prompt");
+  });
 });

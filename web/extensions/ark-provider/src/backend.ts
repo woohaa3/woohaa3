@@ -164,7 +164,7 @@ export function createArkProviderPlugin(deps: ArkPluginDependencies = {}): Exten
     label: "Ark（火山方舟）",
     configPrefix: "providers.ark",
     website: "https://www.volcengine.com/product/ark",
-    modelTypes: ["language", "image", "video"],
+    modelTypes: ["language", "image", "video", "audio"],
     inject: ["log", "generation"],
     Config: ARK_CONFIG,
     health: (config) => {

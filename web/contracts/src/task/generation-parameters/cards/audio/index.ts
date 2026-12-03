@@ -8,6 +8,7 @@
  * 只保留 prompt / lyrics。两者 modelType 都是 audio，差别由卡片剪枝表达。
  */
 import type { PresetCard } from "../../card.js";
+import { ARK_AUDIO_CARDS } from "./ark/index.js";
 import { BYTEDANCE_AUDIO_CARDS } from "./bytedance/index.js";
 import { GENERIC_AUDIO_CARDS } from "./generic/index.js";
 import { GOOGLE_AUDIO_CARDS } from "./google/index.js";
@@ -15,6 +16,7 @@ import { MINIMAX_AUDIO_CARDS } from "./minimax/index.js";
 import { OPENAI_AUDIO_CARDS } from "./openai/index.js";
 
 export const AUDIO_CARDS: readonly PresetCard[] = [
+  ...ARK_AUDIO_CARDS,
   ...OPENAI_AUDIO_CARDS,
   ...MINIMAX_AUDIO_CARDS,
   ...GOOGLE_AUDIO_CARDS,

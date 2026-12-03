@@ -208,8 +208,14 @@ describe("音频卡片", () => {
     const { model, dropped } = composePresetCard(cardById("tts-1"));
     const properties = propertiesOf(model);
 
-    // 语音没有歌词概念：`lyrics` 是音乐专属键，语音卡片把它剪掉。
-    expect(dropped).toEqual(["lyrics"]);
+    // 语音没有多模态参考、模式与歌词概念：语音卡片把它们剪掉。
+    expect(dropped).toEqual([
+      "referencesImage",
+      "referencesVideo",
+      "referencesAudio",
+      "generationMode",
+      "lyrics"
+    ]);
     expect(Object.keys(properties).sort()).toEqual(["outputFormat", "prompt", "speed", "voice"]);
 
     const voice = properties.voice as { enum: Array<{ value: string }>; default?: string };
@@ -297,6 +303,25 @@ describe("音频卡片", () => {
     expect(propertiesOf(model).voice).toBeDefined();
     expect(propertiesOf(model).speed).toBeDefined();
     expect(propertiesOf(model).lyrics).toBeUndefined();
+  });
+
+  it("Seed Audio 1.5 卡片声明多模态图/视/音参考、模式与输出格式", () => {
+    const { model, limits } = composePresetCard(cardById("seed-audio-1.5"));
+    const properties = propertiesOf(model);
+    expect(Object.keys(properties).sort()).toEqual([
+      "generationMode",
+      "outputFormat",
+      "prompt",
+      "referencesAudio",
+      "referencesImage",
+      "referencesVideo"
+    ]);
+    expect(model.bindings?.map((b) => [b.semantic, b.maxItems])).toEqual([
+      ["reference-image", 1],
+      ["reference-video", 1],
+      ["reference-audio", 6]
+    ]);
+    expect(limits?.promptMaxChars).toBe(10000);
   });
 });
 

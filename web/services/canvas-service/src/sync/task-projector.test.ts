@@ -745,4 +745,47 @@ describe("terminal archival when the authority room is unavailable", () => {
     expect(settled).toBe(false);
     expect(receipts.size).toBe(0);
   });
+
+  it("音频分轨多产物投影为独立音频节点并自动成组连回源节点", async () => {
+    const { room, projector } = await setupRoom();
+    const track0: StoredAsset = {
+      id: "asset-track-0",
+      nodeId: "n1",
+      title: "人声",
+      mediaKind: "audio",
+      source: "generated",
+      status: "ready",
+      url: `/api/media/generation-outputs/${"a".repeat(64)}.wav`,
+      createdAt: NOW,
+      metadata: { storageKey: `generation-outputs/${"a".repeat(64)}.wav`, checksum: "a".repeat(64), contentType: "audio/wav", size: 100 }
+    };
+    const track1: StoredAsset = {
+      id: "asset-track-1",
+      nodeId: "n1",
+      title: "背景音乐",
+      mediaKind: "audio",
+      source: "generated",
+      status: "ready",
+      url: `/api/media/generation-outputs/${"b".repeat(64)}.wav`,
+      createdAt: NOW,
+      metadata: { storageKey: `generation-outputs/${"b".repeat(64)}.wav`, checksum: "b".repeat(64), contentType: "audio/wav", size: 120 }
+    };
+    const outcome = await projector.project(record({
+      output: {
+        mediaKind: "audio",
+        asset: track0,
+        assets: [track0, track1]
+      }
+    }));
+    expect(outcome.status).toBe("projected");
+    const exported = room.exportCanvas();
+    if (!exported.ok) return;
+    const audioNodes = exported.canvas.document.nodes.filter((n) => n.type === "audio");
+    expect(audioNodes.map((n) => n.id)).toEqual(["audio-run-1-track-0", "audio-run-1-track-1"]);
+    const group = exported.canvas.document.nodes.find((n) => n.id === "group-run-1-tracks");
+    expect(group?.type).toBe("workflow-group-2d");
+    expect(exported.canvas.nodeData["group-run-1-tracks"]?.title).toBe("音频分轨");
+    expect(exported.canvas.document.edges.some((e) => e.source === "n1" && e.target === "group-run-1-tracks")).toBe(true);
+    expect(exported.canvas.nodeData["n1"]?.outputAssetId).toBe("asset-track-0");
+  });
 });

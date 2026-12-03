@@ -51,6 +51,7 @@
     "web-host": "node scripts/web-host.mjs",
     "web-host:single": "node scripts/prepare-web-host.mjs --single-file woohaa-web-host",
     "boundary:check": "node scripts/check-public-boundary.mjs",
+    "model-cards:check": "pnpm -C web/tooling exec vitest run model-card-coverage.test.ts",
     "test:scripts": "node --test scripts/*.test.mjs scripts/lib/*.test.mjs",
     "build:wasm": "pnpm run build:bevy",
     "config:export": "node scripts/export-config.mjs",

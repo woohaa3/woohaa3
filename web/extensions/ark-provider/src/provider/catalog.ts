@@ -12,9 +12,11 @@ export const ARK_PROVIDER_ID = 'ark';
 export const ARK_DEFAULT_BASE_URL = 'https://ark.cn-beijing.volces.com/api/v3';
 export const ARK_SEEDREAM_5_PRO_MODEL = 'doubao-seedream-5-0-pro-260628';
 export const ARK_SEEDREAM_5_5_MODEL = 'doubao-seedream-5-5-261028';
+export const ARK_SEED_AUDIO_1_5_MODEL = 'doubao-seed-audio-1-5-261128';
 
-export type ArkKind = 'language' | 'image' | 'video';
+export type ArkKind = 'language' | 'image' | 'video' | 'audio';
 export type ArkImageFamily = 'pro' | 'sequential';
+export type ArkAudioMode = 'generate' | 'separate_audio' | 'dubbing_video';
 /**
  * 视频任务类型。
  *
@@ -57,12 +59,24 @@ export type ArkVideoSpec = {
   generateAudio: boolean;
 };
 
+/**
+ * Ark 音频模型的**端点形状**。
+ *
+ * 能力数字（参考图/视频/音频上限、模式清单、输出格式）**不在这里**——它们在
+ * `@woohaa3/contracts` 的模型卡片（`cards/audio/ark/seed-audio-1.5.ts`）里。
+ * 目录只声明「有哪些模型、走哪种端点」，没有卡片即视为不可用。
+ */
+export type ArkAudioSpec = {
+  family: 'seed-audio-1.5';
+};
+
 export type ArkCatalogModel = {
   id: string;
   kind: ArkKind;
   title: string;
   image?: ArkImageSpec;
   video?: ArkVideoSpec;
+  audio?: ArkAudioSpec;
 };
 
 const PRO_IMAGE: ArkImageSpec = {
@@ -128,6 +142,10 @@ const SEEDANCE_10_FAST: ArkVideoSpec = {
   modes: ['first_frame'],
 };
 
+const SEED_AUDIO_15: ArkAudioSpec = {
+  family: 'seed-audio-1.5',
+};
+
 function language(id: string, title: string): ArkCatalogModel {
   return { id, kind: 'language', title };
 }
@@ -138,6 +156,10 @@ function image(id: string, title: string, spec: ArkImageSpec): ArkCatalogModel {
 
 function video(id: string, title: string, spec: ArkVideoSpec): ArkCatalogModel {
   return { id, kind: 'video', title, video: spec };
+}
+
+function audio(id: string, title: string, spec: ArkAudioSpec): ArkCatalogModel {
+  return { id, kind: 'audio', title, audio: spec };
 }
 
 
@@ -170,11 +192,13 @@ export const ARK_CATALOG: readonly ArkCatalogModel[] = [
   video('doubao-seedance-2-0-mini-260615', 'Seedance 2.0 Mini', SEEDANCE_20_LIMITED),
   video('doubao-seedance-1-0-pro-250528', 'Seedance 1.0 Pro', SEEDANCE_10_PRO),
   video('doubao-seedance-1-0-pro-fast-251015', 'Seedance 1.0 Pro Fast', SEEDANCE_10_FAST),
+  audio(ARK_SEED_AUDIO_1_5_MODEL, 'Seed Audio 1.5', SEED_AUDIO_15),
 ];
 
 /** 文档给出的等价 Model ID，目录里只保留一个，调用时仍接受别名。 */
 const ALIASES: Record<string, string> = {
   'doubao-seedream-5-0-lite-260128': 'doubao-seedream-5-0-260128',
+  'doubao-seed-audio-1-5': ARK_SEED_AUDIO_1_5_MODEL,
 };
 
 export function findArkModel(modelId: string): ArkCatalogModel | undefined {

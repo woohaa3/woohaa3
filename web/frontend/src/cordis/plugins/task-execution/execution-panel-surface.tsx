@@ -17,7 +17,6 @@ import type { CanvasRuntimeService } from "../../contracts.js";
 import { layoutNodePanel, usableCanvasArea, PANEL_COMPOSER_RESERVE_HEIGHT, type AnchoredPanel } from "./node-anchor-layout.js";
 import { belowPanelRevealOffset } from "./dock-reveal.js";
 import { FullscreenPanelHost } from "./execution-panel/fullscreen-panel-host.js";
-import { panelKindForNodeType } from "./node-panel-registry.js";
 import type { ExecutionPanelPresentation } from "../../navigation/contracts.js";
 
 /** 为面板避让平移画布时的补间时长；避免选中锚点瞬间视口硬跳。 */
@@ -25,16 +24,12 @@ const PANEL_REVEAL_TWEEN_MS = 240;
 
 /**
  * route presentation → 真实呈现表面。
- *
- * 音频面板没有展开面（`ExecutionPanel` 不为音频显示展开动作），因此 `expanded` 对它无效。
  */
 export function resolveExecutionPanelSurface(
   presentation: ExecutionPanelPresentation | undefined,
-  nodeType: string | null | undefined
+  _nodeType: string | null | undefined
 ): ExecutionPanelPresentation {
-  return presentation === "expanded" && panelKindForNodeType(nodeType) !== "audio-generation"
-    ? "expanded"
-    : "compact";
+  return presentation === "expanded" ? "expanded" : "compact";
 }
 
 export type ExecutionPanelSurfaceProps = {

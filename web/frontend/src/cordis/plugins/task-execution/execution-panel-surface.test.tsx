@@ -31,7 +31,7 @@ describe("执行面板呈现表面", () => {
   });
 
   it("音频没有展开面；图片/文本/视频保留展开面", () => {
-    expect(resolveExecutionPanelSurface("expanded", "audio")).toBe("compact");
+    expect(resolveExecutionPanelSurface("expanded", "audio")).toBe("expanded");
     expect(resolveExecutionPanelSurface("expanded", "image")).toBe("expanded");
     expect(resolveExecutionPanelSurface("expanded", "video")).toBe("expanded");
     expect(resolveExecutionPanelSurface("expanded", "text")).toBe("expanded");

@@ -102,14 +102,32 @@ export const MODEL_TYPE_PRESETS: Readonly<Record<PresetModelType, ModelTypePrese
   },
   audio: {
     modelType: "audio",
-    // 音频没有画面类参数：提示词 + 音色 / 输出格式 / 语速就是语音合成的全部语义；
-    // 音乐生成只有提示词与歌词。
-    //
-    // **两类共用一种 model_type，但参数集合不同**：语音卡片保留 voice / outputFormat /
-    // speed，音乐卡片剪掉它们只留 lyrics。这靠卡片剪枝实现，不靠前端按模型名判断。
-    keys: ["prompt", "voice", "outputFormat", "speed", "lyrics"],
+    // 音频分为语音合成、音乐生成与多模态音频生成（如 Seed Audio 1.5 支持图/视/音参考、
+    // 分轨与视频翻配）：不同子类通过卡片 `keeps` 剪枝各自保留需要的语义键。
+    keys: [
+      "prompt",
+      "referencesImage",
+      "referencesVideo",
+      "referencesAudio",
+      "generationMode",
+      "voice",
+      "outputFormat",
+      "speed",
+      "lyrics"
+    ],
     required: ["prompt"],
     options: {
+      referencesImage: { max: 1 },
+      referencesVideo: { max: 1 },
+      referencesAudio: { max: 6 },
+      generationMode: {
+        default: "generate",
+        enum: [
+          { value: "generate", label: "音频生成" },
+          { value: "separate_audio", label: "音频分轨" },
+          { value: "dubbing_video", label: "视频翻配" }
+        ]
+      },
       // 服务端 /v1/audio/speech 的缺省音色。具体模型能选哪些音色由卡片收窄；
       // 未收窄时保持自由文本——上游音色 id 不是一套跨厂商的枚举。
       voice: { default: "alloy" },

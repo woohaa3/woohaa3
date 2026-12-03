@@ -82,7 +82,7 @@ export function inferWoohaa3CanvasInputRole(options: {
   const acceptable = targetKind.includes("video")
     ? ["text_prompt", "reference_image", "first_frame", "last_frame", "reference_video", "voice_sample", "edit_video"]
     : targetKind.includes("audio") || targetKind.includes("voice")
-      ? ["text_prompt", "voice_sample"]
+      ? ["text_prompt", "reference_image", "reference_video", "voice_sample", "reference_audio"]
       : targetKind.includes("text")
         ? ["text_prompt", "reference_image", "reference_video", "voice_sample"]
         : ["text_prompt", "reference_image", "style_reference", "character_reference", "scene_reference", "prop_reference"];

@@ -202,13 +202,16 @@ function buildMultiOutputCommands(
 ): CanvasCommand[] {
   const commands: CanvasCommand[] = [];
   const assets = [primaryAsset, ...extraAssets];
-  const size = findAgentNodeDescriptor("image")?.defaultSize ?? { width: 320, height: 320 };
+  const isAudio = primaryAsset.mediaKind === "audio";
+  const memberType = isAudio ? "audio" : "image";
+  const size = findAgentNodeDescriptor(memberType)?.defaultSize
+    ?? (isAudio ? { width: 320, height: 180 } : { width: 320, height: 320 });
   const columns = Math.min(MULTI_OUTPUT_COLUMNS, assets.length);
   const rows = Math.ceil(assets.length / columns);
   const memberIds: string[] = [];
   const existing = new Set(currentCanvas.document.nodes.map((node) => node.id));
   for (const [index, asset] of assets.entries()) {
-    const memberId = multiOutputNodeId(record, index);
+    const memberId = multiOutputNodeId(record, index, memberType);
     memberIds.push(memberId);
     const column = index % columns;
     const row = Math.floor(index / columns);
@@ -219,7 +222,7 @@ function buildMultiOutputCommands(
         type: "node.add",
         node: {
           id: memberId,
-          type: "image",
+          type: memberType,
           position: {
             x: origin.x + column * (size.width + MULTI_OUTPUT_GAP),
             y: origin.y + row * (size.height + MULTI_OUTPUT_GAP)
@@ -228,16 +231,16 @@ function buildMultiOutputCommands(
           height: size.height
         },
         nodeData: {
-          title: asset.title ?? `图层 ${index + 1}`,
+          title: asset.title ?? (isAudio ? `音轨 ${index + 1}` : `图层 ${index + 1}`),
           outputAssetId: asset.id,
-          resourceKind: "image",
+          resourceKind: memberType,
           taskStatus: "successed"
         }
       });
     }
     commands.push({ type: "asset.upsert", asset });
   }
-  const groupId = multiOutputGroupId(record);
+  const groupId = multiOutputGroupId(record, memberType);
   const groupWidth = columns * size.width + (columns - 1) * MULTI_OUTPUT_GAP + MULTI_OUTPUT_GROUP_PADDING * 2;
   const groupHeight = rows * size.height + (rows - 1) * MULTI_OUTPUT_GAP + MULTI_OUTPUT_GROUP_PADDING * 2;
   const workflowGroup = {
@@ -247,6 +250,7 @@ function buildMultiOutputCommands(
     scopeVersion: stableAuthorityVersion("workflow-group-scope", { groupId, memberNodeIds: memberIds }),
     memberNodeIds: memberIds
   };
+  const edgeId = multiOutputEdgeId(record, memberType);
   if (!existing.has(groupId)) {
     commands.push({
       type: "node.add",
@@ -258,34 +262,34 @@ function buildMultiOutputCommands(
         height: groupHeight,
         zIndex: baseZIndex - 1
       },
-      nodeData: { title: "图层拆分", workflowGroup2d: workflowGroup } as unknown as CanvasNodeData,
+      nodeData: { title: isAudio ? "音频分轨" : "图层拆分", workflowGroup2d: workflowGroup } as unknown as CanvasNodeData,
       // 组 ← 源任务节点：表达「这一组是这次生成的产物」。source 是上游（生成节点），
       // target 是新建的组，与 canvas 的 edge 语义一致（source → target）。
-      connect: { fromNodeId: record.nodeId, edgeId: multiOutputEdgeId(record) }
+      connect: { fromNodeId: record.nodeId, edgeId }
     });
-  } else if (!currentCanvas.document.edges.some((edge) => edge.id === multiOutputEdgeId(record))) {
+  } else if (!currentCanvas.document.edges.some((edge) => edge.id === edgeId)) {
     // 组已存在但缺链接（旧版本投影留下的画布）：单独补边即可，不重建节点。
     commands.push({
       type: "edge.add",
-      edge: { id: multiOutputEdgeId(record), source: record.nodeId, target: groupId }
+      edge: { id: edgeId, source: record.nodeId, target: groupId }
     });
   }
   return commands;
 }
 
 /** 多产物成员节点的确定性 id（重投撞同一批 id，走 commandId 幂等）。 */
-function multiOutputNodeId(record: PptaskExecutionRecord, index: number): string {
-  return `image-${record.runId}-layer-${index}`;
+function multiOutputNodeId(record: PptaskExecutionRecord, index: number, kind: "image" | "audio" = "image"): string {
+  return kind === "audio" ? `audio-${record.runId}-track-${index}` : `image-${record.runId}-layer-${index}`;
 }
 
 /** 多产物自动组的确定性 id。 */
-function multiOutputGroupId(record: PptaskExecutionRecord): string {
-  return `group-${record.runId}-layers`;
+function multiOutputGroupId(record: PptaskExecutionRecord, kind: "image" | "audio" = "image"): string {
+  return kind === "audio" ? `group-${record.runId}-tracks` : `group-${record.runId}-layers`;
 }
 
 /** 「源任务节点 → 多产物组」这条边的确定性 id（客户端稳定 ID 约定）。 */
-function multiOutputEdgeId(record: PptaskExecutionRecord): string {
-  return `edge-${record.nodeId}-${multiOutputGroupId(record)}`;
+function multiOutputEdgeId(record: PptaskExecutionRecord, kind: "image" | "audio" = "image"): string {
+  return `edge-${record.nodeId}-${multiOutputGroupId(record, kind)}`;
 }
 
 /**
@@ -329,9 +333,9 @@ export function buildProjectionCommands(input: {
       commands.push(emptySuccessFailurePatch(record, `${record.output?.mediaKind} 结果缺少资产`));
     } else if (binaryOutput && mediaAsset && record.output) {
       const output = record.output;
-      // 多产物（图层拆分）：每张都落成独立卡片，并自动打成一个 2D 组。
+      // 多产物（图层拆分 / 音频分轨）：每份都落成独立卡片，并自动打成一个 2D 组。
       const extraAssets = (output.assets ?? []).filter((asset) => asset.id !== mediaAsset.id);
-      if (extraAssets.length > 0 && output.mediaKind === "image") {
+      if (extraAssets.length > 0 && (output.mediaKind === "image" || output.mediaKind === "audio")) {
         const canvasNode = currentCanvas.document.nodes.find((entry) => entry.id === record.nodeId);
         commands.push(...buildMultiOutputCommands(
           record,

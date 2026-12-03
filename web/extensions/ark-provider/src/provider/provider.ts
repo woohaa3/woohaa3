@@ -3,6 +3,7 @@ import { createHttpProvider } from '@sdppp/pptask/providers/shared';
 import { jsonRequest, mergeHeaders, requestJson } from '@sdppp/pptask/providers/shared';
 import type { CommonProviderOptions, HttpExecutionContext, HttpProviderProtocol, HttpStatus } from '@sdppp/pptask/providers/shared';
 import { ARK_DEFAULT_BASE_URL, ARK_PROVIDER_ID, arkApiRoot, assertArkModel, findArkModel } from './catalog.js';
+import { buildArkAudioRequestBody, describeArkAudio, normalizeArkAudioResponse } from './audio.js';
 import { buildArkSeedreamRequestBody, describeArkImage } from './images.js';
 import { buildArkChatRequestBody, describeArkLanguage } from './language.js';
 import { buildSeedanceCreateBody, describeArkVideo } from './video.js';
@@ -25,12 +26,13 @@ export function describeArkModel(modelId: string): PptaskDescription {
   const model = assertArkModel(modelId);
   if (model.kind === 'language') return describeArkLanguage(modelId, model.title);
   if (model.kind === 'image') return describeArkImage(modelId, model);
+  if (model.kind === 'audio') return describeArkAudio(modelId, model);
   return describeArkVideo(modelId, model);
 }
 
 /**
  * 火山方舟：文本同步走 Chat Completions，图片同步走 images/generations，
- * 视频异步走 contents/generations/tasks。
+ * 音频同步走 contents/generations，视频异步走 contents/generations/tasks。
  */
 export function createArkProvider(options: ArkProviderOptions): PptaskProvider {
   const root = arkApiRoot(options.baseURL ?? ARK_DEFAULT_BASE_URL);
@@ -44,10 +46,10 @@ export function createArkProvider(options: ArkProviderOptions): PptaskProvider {
   const protocol: HttpProviderProtocol = {
     providerId: ARK_PROVIDER_ID,
     fetch: fetchImpl,
-    modelTypes: ['language', 'image', 'video'],
+    modelTypes: ['language', 'image', 'video', 'audio'],
     mode: (_modelId, modelType) => (modelType === 'video' ? 'async' : 'sync'),
     validateModel(modelId, modelType) {
-      if (modelType !== 'language' && modelType !== 'image' && modelType !== 'video') {
+      if (modelType !== 'language' && modelType !== 'image' && modelType !== 'video' && modelType !== 'audio') {
         throw new Error(`Unsupported Ark model: ${modelId}`);
       }
       // 只校验模型在目录里且类型对得上。推理接入点不是准入门槛：
@@ -59,6 +61,12 @@ export function createArkProvider(options: ArkProviderOptions): PptaskProvider {
         const body = buildArkChatRequestBody(context.modelId, context.input);
         applyEndpoint(body, context.modelId, endpoints);
         return postJson(fetchImpl, apiKey, `${root}/chat/completions`, body, context);
+      }
+      if (context.modelType === 'audio') {
+        const body = buildArkAudioRequestBody(context.modelId, context.input);
+        applyEndpoint(body, context.modelId, endpoints);
+        const response = await postJson(fetchImpl, apiKey, `${root}/contents/generations`, body, context);
+        return normalizeArkAudioResponse(response);
       }
       const body = buildArkSeedreamRequestBody(context.modelId, context.input);
       applyEndpoint(body, context.modelId, endpoints);

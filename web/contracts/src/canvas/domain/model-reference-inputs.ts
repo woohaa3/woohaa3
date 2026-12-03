@@ -225,6 +225,7 @@ const EXTENSION_MEDIA_TYPES: Record<string, string> = {
   gif: "image/gif",
   avif: "image/avif",
   mp4: "video/mp4",
+  mov: "video/quicktime",
   webm: "video/webm",
   mp3: "audio/mpeg",
   wav: "audio/wav",

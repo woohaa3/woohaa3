@@ -38,6 +38,7 @@ const EXTENSION_MEDIA_TYPES: Record<string, string> = {
   gif: "image/gif",
   avif: "image/avif",
   mp4: "video/mp4",
+  mov: "video/quicktime",
   webm: "video/webm",
   mp3: "audio/mpeg",
   wav: "audio/wav",
@@ -125,7 +126,13 @@ export function collectDirectMentionCandidates(
      * 而工作流只声明 `control_image` 时，prompt 里出现「图片 1」同样对不上位置。
      * 只对齐媒体槽位：文字槽不参与参考区，也不该被归到控制图之类的位置上。
      */
-    const alignKind = kind === "input_image" ? "image" : kind === "input_video" ? "video" : null;
+    const alignKind = kind === "input_image"
+      ? "image"
+      : kind === "input_video"
+        ? "video"
+        : kind === "input_audio"
+          ? "audio"
+          : null;
     if (alignKind !== null && !isCamera) {
       role = alignRoleToDeclaredSlot({ inferredRole: role, mediaKind: alignKind, bindings, claimedRoles });
       claimedRoles.add(role);

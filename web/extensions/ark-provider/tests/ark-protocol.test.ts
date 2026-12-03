@@ -2,14 +2,17 @@ import { describe, expect, it, vi } from 'vitest';
 import { BUILTIN_PRESET_CARDS, findAdaptiveOption, referenceInputCapabilityFromDescription } from '@woohaa3/contracts';
 import {
   ARK_CATALOG,
+  ARK_SEED_AUDIO_1_5_MODEL,
   ARK_SEEDREAM_5_5_MODEL,
   ARK_SEEDREAM_5_PRO_MODEL,
   arkApiRoot,
+  buildArkAudioRequestBody,
   buildArkChatRequestBody,
   buildArkSeedreamRequestBody,
   buildSeedanceCreateBody,
   createArkProvider,
   describeArkModel,
+  normalizeArkAudioResponse,
 } from '../src/provider/index.js';
 
 const SEEDANCE_25 = 'doubao-seedance-2-5-260628';
@@ -25,11 +28,12 @@ describe('Ark catalog', () => {
     const fast=referenceInputCapabilityFromDescription(describeArkModel('doubao-seedance-1-0-pro-fast-251015'));
     expect(fast.roles).not.toContain('last_frame');
   });
-  it('covers language, image and video with public model ids', () => {
+  it('covers language, image, video and audio with public model ids', () => {
     const kinds = new Set(ARK_CATALOG.map((model) => model.kind));
-    expect(kinds).toEqual(new Set(['language', 'image', 'video']));
+    expect(kinds).toEqual(new Set(['language', 'image', 'video', 'audio']));
     expect(ARK_CATALOG.map((model) => model.id)).toContain(ARK_SEEDREAM_5_PRO_MODEL);
     expect(ARK_CATALOG.map((model) => model.id)).toContain(SEEDANCE_25);
+    expect(ARK_CATALOG.map((model) => model.id)).toContain(ARK_SEED_AUDIO_1_5_MODEL);
     expect(ARK_CATALOG.map((model) => model.id)).toContain('doubao-seed-2-1-pro-260915');
     expect(ARK_CATALOG.some((model) => model.id.startsWith('ep-'))).toBe(false);
   });
@@ -579,5 +583,217 @@ describe('Ark 图片请求字段的逐版本边界（按官方文档与实测 40
     // 图层拆分的额外控件只在 5.5 出现。
     expect(props.layerDecompositionMaxImages).toMatchObject({ minimum: 2, maximum: 100 });
     expect(props.layerTextRecognition).toBeDefined();
+  });
+});
+
+describe('Ark Seed Audio 1.5', () => {
+  it('keeps the catalog in sync with the Seed Audio 1.5 model card', () => {
+    const card = BUILTIN_PRESET_CARDS.find((entry) => entry.id === 'seed-audio-1.5');
+    expect(card).toBeTruthy();
+    expect(card!.providerModelId).toBe(ARK_SEED_AUDIO_1_5_MODEL);
+    const cardModes = (card!.narrow?.generationMode as { enum: Array<{ value: string }> }).enum
+      .map((entry) => entry.value);
+    const cardFormats = (card!.narrow?.outputFormat as { values: string[] }).values;
+    const props = describeArkModel(ARK_SEED_AUDIO_1_5_MODEL).inputSchema?.properties as Record<string, any>;
+    expect(props.generationMode.enum.map((item: { value: string }) => item.value)).toEqual(cardModes);
+    expect(props.outputFormat.enum.map((item: { value: string }) => item.value)).toEqual(cardFormats);
+    expect(props.urls.maxItems).toBe(card!.limits?.references?.image?.max);
+    expect(props.videoUrls.maxItems).toBe(card!.limits?.references?.video?.max);
+    expect(props.audioUrls.maxItems).toBe(card!.limits?.references?.audio?.max);
+    expect(props.generationMode['x-pptask-presentation']).toMatchObject({ section: 'common', control: 'segmented' });
+    expect(props.outputFormat['x-pptask-presentation']).toMatchObject({ section: 'common', control: 'segmented' });
+    expect(props.targetLanguage['x-pptask-presentation']).toMatchObject({ section: 'common', control: 'search-select' });
+  });
+
+  it('declares multimodal image, video (mp4/mov) and audio reference bindings', () => {
+    const desc = describeArkModel(ARK_SEED_AUDIO_1_5_MODEL);
+    expect(desc.modelType).toBe('audio');
+    const capability = referenceInputCapabilityFromDescription(desc);
+    const imageBinding = capability.bindings.find((b) => b.field === 'urls');
+    const videoBinding = capability.bindings.find((b) => b.field === 'videoUrls');
+    const audioBinding = capability.bindings.find((b) => b.field === 'audioUrls');
+    expect(imageBinding).toMatchObject({ maxItems: 1, roles: ['reference_image'] });
+    expect(videoBinding).toMatchObject({
+      maxItems: 1,
+      roles: ['reference_video'],
+      mediaTypes: ['video/mp4', 'video/quicktime'],
+    });
+    expect(audioBinding).toMatchObject({
+      maxItems: 6,
+      roles: ['reference_audio', 'voice_sample'],
+    });
+  });
+
+  it('builds multimodal generate body with video + audio references and enforces image exclusion', () => {
+    const body = buildArkAudioRequestBody(ARK_SEED_AUDIO_1_5_MODEL, {
+      prompt: '旁白绑定 @音频1，配合视频节奏配乐',
+      videoUrls: [{ url: 'https://cdn.example/clip.mp4', role: 'reference_video' }],
+      audioUrls: [{ url: 'https://cdn.example/voice.wav', role: 'voice_sample' }],
+      outputFormat: 'wav',
+      sampleRate: 44100,
+      speechRate: 10,
+      loudnessRate: -10,
+      pitchRate: 2,
+      watermark: true,
+    });
+    expect(body).toEqual({
+      model: ARK_SEED_AUDIO_1_5_MODEL,
+      content: [
+        { type: 'text', text: '旁白绑定 @音频1，配合视频节奏配乐' },
+        { type: 'video_url', role: 'reference_video', video_url: { url: 'https://cdn.example/clip.mp4' } },
+        { type: 'audio_url', role: 'reference_audio', audio_url: { url: 'https://cdn.example/voice.wav' } },
+      ],
+      output_format: 'wav',
+      audio_config: {
+        sample_rate: 44100,
+        speech_rate: 10,
+        loudness_rate: -10,
+        pitch_rate: 2,
+      },
+      watermark: true,
+    });
+
+    // 图片不能与音频或视频同时传入
+    expect(() => buildArkAudioRequestBody(ARK_SEED_AUDIO_1_5_MODEL, {
+      prompt: '配音',
+      urls: ['https://cdn.example/cover.png'],
+      videoUrls: ['https://cdn.example/clip.mp4'],
+    })).toThrow(/不能与参考音频或参考视频同时传入/);
+
+    // ogg_opus 仅支持 48000 采样率
+    expect(buildArkAudioRequestBody(ARK_SEED_AUDIO_1_5_MODEL, {
+      prompt: '纯文生音频',
+      outputFormat: 'ogg_opus',
+      sampleRate: 24000,
+    })).toMatchObject({
+      output_format: 'ogg_opus',
+      audio_config: { sample_rate: 48000 },
+    });
+  });
+
+  it('builds separate_audio body without speech/loudness/pitch tuning', () => {
+    const body = buildArkAudioRequestBody(ARK_SEED_AUDIO_1_5_MODEL, {
+      generationMode: 'separate_audio',
+      prompt: '人声一轨，背景音乐一轨，音效一轨',
+      audioUrls: [{ url: 'https://cdn.example/mix.mp3', role: 'reference_audio' }],
+      outputFormat: 'wav',
+      speechRate: 20,
+      loudnessRate: 10,
+      pitchRate: 3,
+    });
+    expect(body).toEqual({
+      model: ARK_SEED_AUDIO_1_5_MODEL,
+      content: [
+        { type: 'text', text: '人声一轨，背景音乐一轨，音效一轨' },
+        { type: 'audio_url', role: 'separate_audio', audio_url: { url: 'https://cdn.example/mix.mp3' } },
+      ],
+      output_format: 'wav',
+      audio_config: { sample_rate: 44100 },
+    });
+    expect(() => buildArkAudioRequestBody(ARK_SEED_AUDIO_1_5_MODEL, {
+      generationMode: 'separate_audio',
+      prompt: '分轨',
+      audioUrls: ['speaker://zh_female_test'],
+    })).toThrow(/不支持音色 ID/);
+  });
+
+  it('builds dubbing_video body with dubbing_config and omits text', () => {
+    const body = buildArkAudioRequestBody(ARK_SEED_AUDIO_1_5_MODEL, {
+      generationMode: 'dubbing_video',
+      prompt: '会被忽略的文本',
+      videoUrls: [{ url: 'https://cdn.example/en.mp4', role: 'reference_video' }],
+      targetLanguage: 'fr',
+      dialogueEnhancement: 'medium',
+      outputFormat: 'wav',
+      speechRate: 15,
+    });
+    expect(body).toEqual({
+      model: ARK_SEED_AUDIO_1_5_MODEL,
+      content: [
+        { type: 'video_url', role: 'dubbing_video', video_url: { url: 'https://cdn.example/en.mp4' } },
+      ],
+      output_format: 'wav',
+      audio_config: { sample_rate: 44100 },
+      dubbing_config: {
+        target_language: 'fr',
+        dialogue_enhancement: 'medium',
+      },
+    });
+  });
+
+  it('normalizes Ark audio response and ignores sibling video_url / subtitles', () => {
+    const normalized = normalizeArkAudioResponse({
+      id: 'cg-1',
+      model: ARK_SEED_AUDIO_1_5_MODEL,
+      content: {
+        video_url: 'https://cdn.example/muxed.mp4',
+        audios: [
+          { url: 'https://cdn.example/speaker.wav', type: 'speaker', description: '人声' },
+          { url: 'https://cdn.example/bgm.wav', type: 'bgm', description: '背景音乐' },
+        ],
+        subtitles: [{ format: 'srt', url: 'https://cdn.example/sub.srt' }],
+      },
+      output_format: 'wav',
+      usage: { duration_ms: 18000, final_duration_ms: 18500 },
+    });
+    expect(normalized).toEqual({
+      audios: ['https://cdn.example/speaker.wav', 'https://cdn.example/bgm.wav'],
+      durationSeconds: 18.5,
+      usage: { duration_ms: 18000, final_duration_ms: 18500 },
+      tracks: [
+        { type: 'speaker', description: '人声' },
+        { type: 'bgm', description: '背景音乐' },
+      ],
+      outputFormat: 'wav',
+    });
+  });
+
+  it('executes Seed Audio 1.5 synchronously against /contents/generations', async () => {
+    const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/contents/generations')) {
+        requests.push({ url, body: JSON.parse(String(init?.body)) });
+        return new Response(JSON.stringify({
+          id: 'cg-audio-1',
+          model: ARK_SEED_AUDIO_1_5_MODEL,
+          content: {
+            audios: [{ url: 'https://cdn.example/out.wav' }],
+          },
+          output_format: 'wav',
+          usage: { duration_ms: 5000, final_duration_ms: 5000 },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url === 'https://cdn.example/out.wav') {
+        return new Response(new Uint8Array([82, 73, 70, 70]), {
+          status: 200,
+          headers: { 'content-type': 'audio/wav' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+
+    const provider = createArkProvider({
+      apiKey: 'ark-test-key',
+      fetch: fetchMock as unknown as typeof fetch,
+      endpoints: { [ARK_SEED_AUDIO_1_5_MODEL]: 'ep-audio-15' },
+    });
+    const model = provider.audioModel!(ARK_SEED_AUDIO_1_5_MODEL);
+    const result = await model.doGenerate({
+      text: '风声与钢琴声',
+      providerOptions: {
+        ark: {
+          prompt: '风声与钢琴声',
+          videoUrls: [{ url: 'https://cdn.example/scene.mp4', role: 'reference_video' }],
+          outputFormat: 'wav',
+        },
+      },
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.url).toBe('https://ark.cn-beijing.volces.com/api/v3/contents/generations');
+    expect(requests[0]!.body.model).toBe('ep-audio-15');
+    expect(result.audios).toEqual([
+      { type: 'url', url: 'https://cdn.example/out.wav', mediaType: 'audio/wav' },
+    ]);
   });
 });

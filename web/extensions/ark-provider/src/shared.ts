@@ -103,6 +103,7 @@ export function arkModelDefinitions(_endpoints: ArkEndpointMap): GenerationModel
 function promptRequirement(model: ArkCatalogModel): "required" | "optional" {
   if (model.kind === "image" && model.image?.layerDecomposition) return "optional";
   if (model.video?.family.startsWith("seedance-2")) return "optional";
+  if (model.kind === "audio" && model.audio?.family === "seed-audio-1.5") return "optional";
   return "required";
 }
 
@@ -110,7 +111,7 @@ export const ARK_PLUGIN_METADATA: ApplicationExtensionMetadata = {
   extensionId: ARK_PLUGIN_ID,
   name: "Ark Provider",
   description: "火山方舟文本、图片与视频生成 Provider。填 API Key 即可用公开 Model ID 调用；如需绑定自定义限流/计费，再为模型填推理接入点。",
-  version: "1.2.0",
+  version: "1.3.0",
   managementScope: "site",
   host: "backend",
   configSchema: { schemaId: "ark-provider-config", schemaVersion: 1 },

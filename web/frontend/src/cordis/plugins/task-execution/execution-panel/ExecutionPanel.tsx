@@ -293,7 +293,7 @@ export function ExecutionPanel({
 			{...(referencesSlot !== undefined ? { referencesSlot } : {})}
 			{...(data.taskStatus !== undefined ? { taskStatus: data.taskStatus } : {})}
 			{...(data.errorMessage !== undefined ? { errorMessage: data.errorMessage } : {})}
-			showExpand={showExpand && !isAudioTask}
+			showExpand={showExpand}
 			expanded={expanded}
 			onExpand={() => onExpand?.()}
 			onCollapse={() => onCollapse?.()}
