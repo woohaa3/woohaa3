@@ -254,6 +254,7 @@ export type NodeTerminalSubmitInput = {
   prompt: string;
   assistantName: string;
   initialContext: string;
+  referenceNodeIds?: string[];
   fetchImpl?: typeof fetch;
 };
 
@@ -365,6 +366,7 @@ export async function submitNodeTerminalPrompt(
     title: cleanTitle ? `${cleanTitle} · ${input.assistantName}` : input.assistantName,
     initialContext: input.initialContext,
     submitInitialContext: true,
+    ...(input.referenceNodeIds?.length ? { referenceNodeIds: input.referenceNodeIds } : {}),
     ...(input.roleId ? { roleId: input.roleId } : {}),
     ...(input.customToolId ? { customToolId: input.customToolId } : {}),
     ...(input.serviceConnectionId ? { serviceConnectionId: input.serviceConnectionId } : {}),

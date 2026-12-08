@@ -5,12 +5,15 @@
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import type { AgentRoleRegistry, ServiceConnectionActor, ServiceConnectionRegistry } from "@woohaa3/application-service";
 import { canvasGroupEpoch, type CanvasService } from "@woohaa3/canvas-service";
 import {
   BUILTIN_AGENT_CATALOG_TOOL_IDS,
   decodeAssistantWorldScope,
+  readWorldCaptureImageDimensions,
+  readWorldCaptureImageType,
   type AgentCatalogToolId,
   type ApplicationToolGrant,
   type AssistantWorldScopeSelection,
@@ -49,6 +52,7 @@ export type AgentTerminalHttpDeps = {
   toolGrants?: Pick<ToolGrantRegistry, "issue" | "revoke" | "list"> | null;
   canvas?: CanvasService | null;
   canvasWorkspaces?: { location: (input: { owner: string; canvasId: string }) => Promise<string> } | null;
+  readMedia?: (storageKey: string, canvasId: string) => Promise<{ bytes: Uint8Array; contentType?: string }>;
   now?: () => string;
 };
 
@@ -407,6 +411,66 @@ export async function mcpInjectionForCanvas(input: {
   };
 }
 
+type MaterializedReferenceImage = {
+  nodeId: string;
+  title?: string;
+  absolutePath: string;
+  relativePath: string;
+  width?: number;
+  height?: number;
+};
+
+async function materializeReferenceImages(input: {
+  canvas?: CanvasService | null;
+  readMedia?: (storageKey: string, canvasId: string) => Promise<{ bytes: Uint8Array; contentType?: string }>;
+  canvasId?: string;
+  referenceNodeIds?: readonly string[];
+  workspaceDir?: string;
+}): Promise<MaterializedReferenceImage[]> {
+  if (!input.canvasId || !input.referenceNodeIds?.length || !input.canvas?.sync || !input.readMedia || !input.workspaceDir) {
+    return [];
+  }
+  const room = await input.canvas.sync.registry.resolve(input.canvasId).catch(() => null);
+  const snapshot = room?.exportCanvas();
+  if (!snapshot?.ok) return [];
+  const canvas = snapshot.canvas;
+  const refsDir = path.join(input.workspaceDir, "references");
+  const results: MaterializedReferenceImage[] = [];
+  for (const refNodeId of input.referenceNodeIds) {
+    const node = canvas.document.nodes.find((entry) => entry.id === refNodeId && entry.type === "image");
+    if (!node) continue;
+    const nodeData = canvas.nodeData?.[refNodeId] as { title?: unknown; outputAssetId?: unknown } | undefined;
+    const assetId = typeof nodeData?.outputAssetId === "string" ? nodeData.outputAssetId : undefined;
+    const asset = assetId ? canvas.assets.find((item) => item.id === assetId && item.status === "ready" && item.mediaKind === "image") : undefined;
+    const storageKey = typeof asset?.metadata?.storageKey === "string" ? asset.metadata.storageKey : undefined;
+    if (!asset || !storageKey) continue;
+    try {
+      const image = await input.readMedia(storageKey, input.canvasId);
+      const mimeType = readWorldCaptureImageType(image.bytes);
+      const ext = mimeType === "image/jpeg" ? "jpg" : mimeType === "image/webp" ? "webp" : "png";
+      const dimensions = mimeType ? readWorldCaptureImageDimensions(image.bytes, mimeType) : null;
+      const safeId = refNodeId.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80) || "reference";
+      const fileName = `${safeId}.${ext}`;
+      mkdirSync(refsDir, { recursive: true });
+      const absolutePath = path.join(refsDir, fileName);
+      writeFileSync(absolutePath, image.bytes);
+      const title = typeof nodeData?.title === "string" && nodeData.title.trim()
+        ? nodeData.title.trim()
+        : asset.title?.trim() || undefined;
+      results.push({
+        nodeId: refNodeId,
+        ...(title ? { title } : {}),
+        absolutePath,
+        relativePath: `./references/${fileName}`,
+        ...(dimensions ? { width: dimensions.width, height: dimensions.height } : {})
+      });
+    } catch {
+      // 单张参考图读取失败不阻塞终端启动；上层上下文仍保留节点信息。
+    }
+  }
+  return results;
+}
+
 function parseCreate(body: unknown): CreateAgentTerminalRequest {
   if (!isRecord(body) || typeof body.toolId !== "string" || !TOOL_IDS.has(body.toolId)) {
     throw Object.assign(new Error("toolId 无效"), { code: "invalid" });
@@ -438,6 +502,16 @@ function parseCreate(body: unknown): CreateAgentTerminalRequest {
     }
     worldScope = decoded.value;
   }
+  const referenceNodeIds = Array.isArray(body.referenceNodeIds)
+    ? Array.from(
+        new Set(
+          body.referenceNodeIds
+            .filter((item): item is string => typeof item === "string")
+            .map((item) => item.trim())
+            .filter((item) => item.length > 0)
+        )
+      ).slice(0, 8)
+    : undefined;
   return {
     toolId: body.toolId as AgentCatalogToolId,
     ...(typeof body.title === "string" ? { title: body.title } : {}),
@@ -454,7 +528,8 @@ function parseCreate(body: unknown): CreateAgentTerminalRequest {
     ...(cols !== undefined ? { cols } : {}),
     ...(rows !== undefined ? { rows } : {}),
     ...(typeof body.initialContext === "string" ? { initialContext: body.initialContext } : {}),
-    ...(typeof body.submitInitialContext === "boolean" ? { submitInitialContext: body.submitInitialContext } : {})
+    ...(typeof body.submitInitialContext === "boolean" ? { submitInitialContext: body.submitInitialContext } : {}),
+    ...(referenceNodeIds && referenceNodeIds.length > 0 ? { referenceNodeIds } : {})
   };
 }
 
@@ -661,7 +736,27 @@ async function createTerminal(
       // 非桌面或未配置画布工作区根目录时由 woohaa3-cli 落至 <state_dir>/canvas-workspaces/<canvasId>
     }
   }
-  const rawInitial = request.initialContext?.trim() ? request.initialContext : undefined;
+  const materializedReferences = await materializeReferenceImages({
+    canvas: deps.canvas,
+    readMedia: deps.readMedia,
+    canvasId: request.canvasId,
+    referenceNodeIds: request.referenceNodeIds,
+    workspaceDir: resolvedCwd
+  });
+  const baseInitial = request.initialContext?.trim() ? request.initialContext : undefined;
+  const rawInitial = materializedReferences.length > 0
+    ? [
+        baseInitial,
+        [
+          "参考图片已落盘到当前工作区（可直接读取查看，请据此还原主体、比例、构图及画幅）：",
+          ...materializedReferences.map((item) => {
+            const label = item.title ? ` "${item.title}"` : "";
+            const dims = item.width && item.height ? `，画幅 ${item.width}x${item.height}` : "";
+            return `- 节点 ${item.nodeId}${label}: ${item.absolutePath}（工作区相对路径: ${item.relativePath}${dims}）`;
+          })
+        ].join("\n")
+      ].filter(Boolean).join("\n\n")
+    : baseInitial;
   const initialPrompt = rawInitial && mcpIssued
     ? buildTerminalRoleGuidance({
       agentRoles: deps.agentRoles,

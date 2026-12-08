@@ -40,6 +40,7 @@ export type MountAgentTerminalsDeps = {
   toolGrants?: AgentTerminalHttpDeps["toolGrants"];
   canvas?: AgentTerminalHttpDeps["canvas"];
   canvasWorkspaces?: AgentTerminalHttpDeps["canvasWorkspaces"];
+  readMedia?: AgentTerminalHttpDeps["readMedia"];
   settings?: SettingsService | null;
   client?: AgentRuntimeClient;
   store?: AgentTerminalStore;
@@ -75,7 +76,8 @@ export function mountAgentTerminals(deps: MountAgentTerminalsDeps): () => void {
     toolCatalog: deps.toolCatalog,
     toolGrants: deps.toolGrants,
     canvas: deps.canvas,
-    canvasWorkspaces: deps.canvasWorkspaces
+    canvasWorkspaces: deps.canvasWorkspaces,
+    readMedia: deps.readMedia
   };
   // 恢复重启前仍在存活的终端世界作用域绑定，并结算旧后端进程遗留的未完成回合 SQLite 空间锁，
   // 确保重启后画布可正常拖动且新回合不会因旧进程残留 `:round:` 锁触发 lease-conflict。

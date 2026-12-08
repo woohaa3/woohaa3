@@ -44,7 +44,6 @@ import type { AgentConnectionRegistry } from "../extensions/agent-connection-reg
 import type { SkillMediaService } from "../skill-media/service.js";
 
 export type AgentConversationApiDependencies = {
-  imageDirectorScene?: import("../extensions/image-director-scene-service.js").ImageDirectorSceneService;
   assistantText?: import("../extensions/assistant-text-service.js").AssistantTextService;
   accessRuntime?: import("@woohaa3/contracts").AccessRuntime;
   service: AgentConversationService;
@@ -459,36 +458,6 @@ export function createAgentConversationApiHandler(deps: AgentConversationApiDepe
         return true;
       }
 
-      const imageDirectorCreate = /^conversations\/([^/]+)\/image-director-scenes$/.exec(suffix);
-      if (imageDirectorCreate && method === "POST") {
-        if (!deps.imageDirectorScene) return badRequest(res, "图片场景创建不可用");
-        const conversationId = decodeURIComponent(imageDirectorCreate[1]!);
-        const decoded = decodeAcceptTurnRequest(await readJson(req, maxBytes));
-        if (!decoded.ok) return badRequest(res, decoded.message, decoded.code);
-        const entry = decoded.value.entry;
-        if (!entry.nodeId || !entry.model || !entry.connectionId || !entry.roleId || entry.action !== "generate" || entry.references?.length || entry.mode || entry.cameraId || entry.clipId || entry.itemId || entry.worldScope || entry.expectedContentHash) return badRequest(res, "图片场景请求无效");
-        const conversation = deps.service.readConversation({ owner, conversationId });
-        if (!conversation.ok) return respondError(res, conversation.error);
-        if (conversation.snapshot.conversation.canvasId !== entry.canvasId) return respondError(res, { code: "unauthorized", message: "目标画布与会话不一致" });
-        const allowed = await authorizeCanvas(deps, owner, entry.canvasId, "write");
-        if (!allowed.ok) return respondError(res, allowed.error);
-        const connection = await deps.service.resolveConnectionBinding({ owner, adapterId: conversation.snapshot.conversation.adapterId, connectionId: entry.connectionId, ...(entry.model ? { model: entry.model } : {}), ...(entry.reasoningEffort ? { reasoningEffort: entry.reasoningEffort } : {}) });
-        if (!connection.ok) return respondError(res, connection.error);
-        if (!connection.binding || (entry.connection && !frozenConnectionAccepted(entry.connection, connection))) return respondError(res, { code: "connection-unavailable", message: "助手连接版本已变更，请重新选择" });
-        const accepted = await deps.imageDirectorScene.accept({ owner, canvasId: entry.canvasId, conversationId, entry, connection: connection.binding, request: { requestId: decoded.value.requestId, sourceNodeId: entry.nodeId, connectionId: entry.connectionId, model: entry.model, variant: entry.reasoningEffort ?? null, instructions: entry.prompt } });
-        if (!accepted.ok) return respondError(res, accepted.error);
-        sendJson(res, 200, accepted);
-        return true;
-      }
-      if (suffix === "image-director-scenes" && method === "GET") {
-        const canvasId = url.searchParams.get("canvasId") ?? "", requestId = url.searchParams.get("requestId") ?? "";
-        if (!canvasId || !requestId || !deps.imageDirectorScene) return badRequest(res, "缺少创建身份");
-        const allowed = await authorizeCanvas(deps, owner, canvasId, "read");
-        if (!allowed.ok) return respondError(res, allowed.error);
-        const result = await deps.imageDirectorScene.reconcile(owner, canvasId, requestId);
-        sendJson(res, 200, result);
-        return true;
-      }
       const turnsCreate = /^conversations\/([^/]+)\/turns$/.exec(suffix);
       if (turnsCreate && method === "POST") {
         const conversationId = decodeURIComponent(turnsCreate[1]!);

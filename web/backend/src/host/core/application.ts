@@ -6,7 +6,6 @@ import { randomBytes } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { createAssistantTextPort } from "../../ports/assistant-text.js";
-import { createImageDirectorPort } from "../../ports/image-director-scene.js";
 import { deriveRunIdentity } from "@woohaa3/canvas-service";
 /**
  * 核心层 · application：站点插件宿主（控制面、站点配置 facade、工作 lease、公开路由分派）。
@@ -585,7 +584,6 @@ export const applicationPlugin: HostPlugin<ApplicationPluginConfig> = {
         const result = await ctx.media.port().resources!.read!(storageKey, canvasId);
         return result;
       } }),
-      imageDirectorScene: createImageDirectorPort(ctx.canvas, { verify: ctx.media.port().verify, read: async (storageKey, canvasId) => ctx.media.port().resources!.read!(storageKey, canvasId) }),
       conversationCanvasAccess: createExtensionCanvasAccessFacade(ctx.canvas),
       // 内置 MCP 的真实发现结果；缺工具/不可达/协议错误分别带原因，不伪造 ready。
       mcpDiscovery: async () => projectMcpDiscovery(await mcp.discoverTools()),

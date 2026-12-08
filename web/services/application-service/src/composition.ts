@@ -1,7 +1,5 @@
 import { CanvasAgentWorkspaceService } from "./workspaces/service.js";
 import { AssistantTextStore } from "./repository/assistant-text-store.js";
-import { ImageDirectorSceneStore } from "./repository/image-director-scene-store.js";
-import { ImageDirectorSceneService } from "./extensions/image-director-scene-service.js";
 import { AssistantTextService } from "./extensions/assistant-text-service.js";
 import { createSqliteExtensionDocumentStore } from "./repository/extension-document-store.js";
 import { createServiceConnectionRegistry, type ServiceConnectionRegistryOptions, type ServiceConnectionRegistry } from "./service-connections/registry.js";
@@ -245,7 +243,6 @@ export type ApplicationServiceOptions = {
    * （change: 2026-10-12-add-agent-conversation-panel，任务 1.3）。缺省时会话 API 全部拒绝。
    */
   assistantText?: import("@woohaa3/contracts").AssistantTextPort;
-  imageDirectorScene?: import("@woohaa3/contracts").ImageDirectorScenePort;
   conversationCanvasAccess?: import("@woohaa3/contracts").ApplicationExtensionCanvasAccessFacade;
   /**
    * 内置 MCP 真实发现（change: 2026-10-12-add-agent-conversation-panel，任务 3.1）。
@@ -564,18 +561,6 @@ export function createApplicationService(options: ApplicationServiceOptions = {}
     agentRoles,
     ...(options.roleBindings?.textAuthor ? { roleId: options.roleBindings.textAuthor } : {})
   });
-  const imageDirectorStore = new ImageDirectorSceneStore(config.storePath);
-  const imageDirectorScene = options.imageDirectorScene
-    ? new ImageDirectorSceneService({
-        store: imageDirectorStore,
-        conversations: agentConversations,
-        connections: agentConnections,
-        registry: agentAdapterRegistry,
-        canvas: options.imageDirectorScene,
-        agentRoles,
-
-      })
-    : undefined;
   const agentConversationApi: AgentConversationApiHandler = createAgentConversationApiHandler({
     serviceConnections,
     serviceConnectionProviders: options.serviceConnectionProviders,
@@ -583,7 +568,6 @@ export function createApplicationService(options: ApplicationServiceOptions = {}
     service: agentConversations,
     ...(skillMedia ? { skillMedia } : {}),
     assistantText,
-    imageDirectorScene,
     connections: agentConnections,
     authenticator,
     accessRuntime,
@@ -687,7 +671,6 @@ export function createApplicationService(options: ApplicationServiceOptions = {}
       extensionConfigStore.close();
       extensionWorkStore.close();
       assistantTextStore.close();
-      imageDirectorStore.close();
       conversationStore.close();
       skillMediaStore?.close();
       sourceDocuments?.close();

@@ -11,6 +11,19 @@ import { AuthoringMcpButton } from "./model-parameter-panel.js";
 import { supplyAuthoringDirectory } from "./test-support/authoring-directory.js";
 import { AuthoringGeneratePanel } from "./authoring-generate-panel.js";
 import { rememberAssistantPreference } from "../../services/assistant-execution/selection.js";
+import { agentTerminalDockStore } from "./agent-terminal-dock.js";
+
+const submitNodeTerminalPromptMock = vi.fn();
+vi.mock("./agent-terminal-dock.js", async () => {
+  const actual = await vi.importActual<typeof import("./agent-terminal-dock.js")>("./agent-terminal-dock.js");
+  return {
+    ...actual,
+    submitNodeTerminalPrompt: (...args: unknown[]) => submitNodeTerminalPromptMock(...args),
+  };
+});
+
+const TERM_C1 = "terminal:provider:c1:codex";
+const TERM_C2 = "terminal:provider:c2:codex";
 
 vi.mock("../../ui/assistant-execution/text-input.js", () => ({
   AssistantTextInput: (props: {
@@ -39,11 +52,32 @@ beforeEach(() => {
   el = document.createElement("div");
   document.body.append(el);
   root = createRoot(el);
+  submitNodeTerminalPromptMock.mockReset();
+  submitNodeTerminalPromptMock.mockResolvedValue({
+    ok: true,
+    value: {
+      session: {
+        sessionId: "term-test-1",
+        toolId: "codex",
+        title: "Codex",
+        state: "live",
+        canvasId: "canvas",
+        nodeId: "model",
+        serviceConnectionId: "c1",
+        model: "model-a",
+        createdAt: "2026-11-23T00:00:00.000Z"
+      },
+      reused: false
+    }
+  });
 });
 afterEach(async () => {
   await act(async () => root.unmount());
   el.remove();
   localStorage.clear();
+  for (const s of [...agentTerminalDockStore.getSnapshot().sessions]) {
+    agentTerminalDockStore.removeSession(s.sessionId);
+  }
 });
 const ok = <T,>(value: T) => ({ ok: true as const, value });
 function fixture(overrides: Partial<AgentConversationService> = {}) {
@@ -81,10 +115,10 @@ function fixture(overrides: Partial<AgentConversationService> = {}) {
         { sourceId: "local", label: "本机" },
       ],
       selectedSourceId: "sdk",
-      selectedConnectionId: "c1",
+      selectedConnectionId: TERM_C1,
       connections: [
         {
-          connectionId: "c1",
+          connectionId: TERM_C1,
           label: "我的连接",
           ready: true,
           models: [{ id: "model-a", label: "模型 A" }],
@@ -153,7 +187,7 @@ describe("统一 Agent 创作入口", () => {
   it("新面板继承全局模型与 Variant，已有会话优先恢复自己的选择", async () => {
     rememberAssistantPreference("owner", {
       sourceId: "sdk",
-      connectionId: "c1",
+      connectionId: TERM_C1,
       model: "model-a",
       reasoningEffort: "high",
     });
@@ -171,7 +205,7 @@ describe("统一 Agent 创作入口", () => {
     ).toContain("高");
     service.readConversation = vi.fn(async () =>
       ok({
-        conversation: { connectionId: "c1" },
+        conversation: { connectionId: TERM_C1 },
         turns: [{ target: { model: "model-b", reasoningEffort: "low" } }],
       } as never),
     );
@@ -560,43 +594,69 @@ describe("统一 Agent 创作入口", () => {
     expect(el.querySelector("textarea")!.value).toBe("");
   });
 
-  it("失败重试保持请求身份，修改内容和成功后的新提交使用新的身份", async () => {
-    const submitTurn = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: false, code: "network", error: "连接中断" })
-      .mockImplementation(async (input) =>
-        ok({ conversationId: "conversation", requestId: input.requestId }),
-      );
+  it("旧版非终端连接被阻止提交，提示用户切换到新版助手且绝不回退 submitTurn", async () => {
+    const submitTurn = vi.fn();
     const { props } = fixture({ submitTurn });
+    await render({
+      ...props,
+      sourceSelection: {
+        ...props.sourceSelection!,
+        selectedConnectionId: "legacy-c1",
+        connections: [
+          {
+            connectionId: "legacy-c1",
+            label: "旧版连接",
+            ready: true,
+            models: [{ id: "model-a", label: "模型 A" }],
+          },
+        ],
+      },
+    });
+    await input("textarea", "生成台灯");
+    expect(generate().disabled).toBe(true);
+    expect(el.textContent).toContain("旧版助手连接");
+    await act(async () => generate().click());
+    expect(submitTurn).not.toHaveBeenCalled();
+    expect(submitNodeTerminalPromptMock).not.toHaveBeenCalled();
+  });
+
+  it("终端提交失败后保留草稿并显示错误，重试与后续提交均走终端路径", async () => {
+    submitNodeTerminalPromptMock
+      .mockResolvedValueOnce({ ok: false, code: "network", error: "连接中断" })
+      .mockResolvedValue({ ok: true, value: { session: { sessionId: "term-1" }, reused: false } });
+    const { props, service } = fixture();
     await render(props);
+    await select("模型", "模型 A");
     await input("textarea", "生成台灯");
     await act(async () => generate().click());
+    expect(el.textContent).toContain("连接中断");
+    expect(el.querySelector("textarea")!.value).toBe("生成台灯");
+    // Retry immediately without re-selecting model: succeeds and clears draft
+    expect(generate().disabled).toBe(false);
     await act(async () => generate().click());
-    expect(submitTurn.mock.calls[0][0].requestId).toBe(
-      submitTurn.mock.calls[1][0].requestId,
-    );
-    await input("textarea", "生成台灯");
-    await act(async () => generate().click());
-    expect(submitTurn.mock.calls[2][0].requestId).not.toBe(
-      submitTurn.mock.calls[1][0].requestId,
-    );
+    expect(submitNodeTerminalPromptMock).toHaveBeenCalledTimes(2);
+    expect(el.querySelector("textarea")!.value).toBe("");
     await input("textarea", "生成木桌");
     await act(async () => generate().click());
-    expect(submitTurn.mock.calls[3][0].entry.prompt).toBe("生成木桌");
-    expect(submitTurn.mock.calls[3][0].requestId).not.toBe(
-      submitTurn.mock.calls[2][0].requestId,
-    );
+    expect(submitNodeTerminalPromptMock).toHaveBeenCalledTimes(3);
+    expect(submitNodeTerminalPromptMock.mock.calls[2]?.[0]).toMatchObject({
+      prompt: "生成木桌",
+      model: "model-a",
+      toolId: "codex",
+      serviceConnectionId: "c1",
+    });
+    expect(service.submitTurn).not.toHaveBeenCalled();
   });
 
   it("重复点击只提交一次，模型请求保留目标与所选模型", async () => {
     let resolve: (value: unknown) => void = () => undefined;
-    const submitTurn = vi.fn(
+    submitNodeTerminalPromptMock.mockImplementationOnce(
       () =>
         new Promise((done) => {
           resolve = done;
         }),
-    ) as unknown as AgentConversationService["submitTurn"];
-    const { props } = fixture({ submitTurn });
+    );
+    const { props, service } = fixture();
     await render({
       ...props,
       mode: "model3d",
@@ -611,35 +671,36 @@ describe("统一 Agent 创作入口", () => {
       button.click();
       button.click();
     });
-    expect(submitTurn).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(submitTurn).mock.calls[0][0].entry).toMatchObject({
-      action: "generate",
+    expect(submitNodeTerminalPromptMock).toHaveBeenCalledTimes(1);
+    expect(submitNodeTerminalPromptMock.mock.calls[0]?.[0]).toMatchObject({
+      canvasId: "canvas",
+      nodeId: "model",
+      mode: "model3d",
       model: "model-a",
-      expectedContentHash: "hash",
+      prompt: "缓慢环绕",
     });
+    expect(service.submitTurn).not.toHaveBeenCalled();
     await act(async () =>
-      resolve(ok({ conversationId: "conversation", requestId: "request" })),
+      resolve({ ok: true, value: { session: { sessionId: "term-1" }, reused: false } }),
     );
   });
 
   it("world 目标提交时携带宿主冻结的导演区范围", async () => {
-    const submitTurn = vi.fn(async (input: { requestId: string }) =>
-      ok({ conversationId: "conversation", requestId: input.requestId }),
-    ) as unknown as AgentConversationService["submitTurn"];
-    const { props } = fixture({ submitTurn });
+    const { props, service } = fixture();
     await render({
       ...props,
       nodeId: "area-node",
       mode: "world",
       worldScope: { kind: "scene-area", areaId: "area-1" },
     });
+    await select("模型", "模型 A");
     expect(document.querySelector('.assistant-size-lock')).toBeNull();
     const options = el.querySelector<HTMLButtonElement>('button[aria-label="生成选项"]')!;
     expect(options.previousElementSibling?.textContent).toBe("生成");
     expect(options.parentElement?.className).toBe("assistant-size-lock-button");
     expect(options.classList.contains("ui-button--primary")).toBe(true);
     await act(async () => options.click());
-    expect(submitTurn).not.toHaveBeenCalled();
+    expect(submitNodeTerminalPromptMock).not.toHaveBeenCalled();
     const sizeLock = document.querySelector<HTMLInputElement>('.assistant-size-lock input[type="checkbox"]')!;
     expect(sizeLock.closest("label")?.textContent).toBe("锁定大小范围");
     expect(sizeLock.checked).toBe(true);
@@ -650,9 +711,8 @@ describe("统一 Agent 创作入口", () => {
       (entry) => entry.textContent === "生成",
     )!;
     await act(async () => button.click());
-    expect(submitTurn).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(submitTurn).mock.calls[0]![0].entry).toMatchObject({
-      action: "generate",
+    expect(submitNodeTerminalPromptMock).toHaveBeenCalledTimes(1);
+    expect(submitNodeTerminalPromptMock.mock.calls[0]?.[0]).toMatchObject({
       mode: "world",
       nodeId: "area-node",
       worldScope: { kind: "scene-area", areaId: "area-1" },
@@ -660,22 +720,25 @@ describe("统一 Agent 创作入口", () => {
       prompt: "把桌子移到左边",
     });
     expect(sizeLock.checked).toBe(true);
+    expect(service.submitTurn).not.toHaveBeenCalled();
   });
 
   it("镜头生成面板提交所选镜头，保持调整用途和用户输入", async () => {
-    const submitTurn = vi.fn(async (input: { requestId: string }) =>
-      ok({ conversationId: "conversation", requestId: input.requestId }),
-    ) as unknown as AgentConversationService["submitTurn"];
-    const { props } = fixture({ submitTurn });
+    const { props, service } = fixture();
     await render({ ...props, nodeId: "camera-card", mode: "world", worldScope: { kind: "world-camera", cameraId: "camera-a" } });
+    await select("模型", "模型 A");
     await input("textarea", "拉近桌子，视野调到 45 度");
     const button = [...el.querySelectorAll<HTMLButtonElement>("button")].find(entry => entry.textContent === "调整镜头");
     expect(button).toBeTruthy();
     await act(async () => button!.click());
-    expect(submitTurn).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(submitTurn).mock.calls[0]![0].entry).toMatchObject({
-      action: "generate", mode: "world", nodeId: "camera-card", worldScope: { kind: "world-camera", cameraId: "camera-a" }, prompt: "拉近桌子，视野调到 45 度"
+    expect(submitNodeTerminalPromptMock).toHaveBeenCalledTimes(1);
+    expect(submitNodeTerminalPromptMock.mock.calls[0]?.[0]).toMatchObject({
+      mode: "world",
+      nodeId: "camera-card",
+      worldScope: { kind: "world-camera", cameraId: "camera-a" },
+      prompt: "拉近桌子，视野调到 45 度"
     });
+    expect(service.submitTurn).not.toHaveBeenCalled();
   });
 
   it("未选连接时不能生成，配置入口可用并保留输入", async () => {
@@ -705,13 +768,13 @@ describe("统一 Agent 创作入口", () => {
         selectedConnectionId: null,
         connections: [
           {
-            connectionId: "c1",
+            connectionId: TERM_C1,
             label: "连接一",
             ready: true,
             models: [{ id: "model-a", label: "模型 A" }],
           },
           {
-            connectionId: "c2",
+            connectionId: TERM_C2,
             label: "连接二",
             ready: true,
             models: [{ id: "model-b", label: "模型 B" }],
@@ -731,7 +794,7 @@ describe("统一 Agent 创作入口", () => {
         .find((button) => button.textContent?.includes("模型 B"))!
         .click(),
     );
-    expect(props.sourceSelection!.onSelectConnection).toHaveBeenCalledWith("c2");
+    expect(props.sourceSelection!.onSelectConnection).toHaveBeenCalledWith(TERM_C2);
 
     await render({
       ...props,
@@ -779,54 +842,29 @@ describe("统一 Agent 创作入口", () => {
   });
 
   it("提交成功只进入执行中状态，不自动展开对话详情", async () => {
-    const { props, snapshot } = fixture();
-    const listeners = new Set<() => void>();
-    let current = { ...snapshot };
-    const service = {
-      ...(props.agentConversation!.service as unknown as Record<
-        string,
-        unknown
-      >),
-      subscribe: (listener: () => void) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-      getSnapshot: () => current,
-      submitTurn: vi.fn(async (input: any) => {
-        current = {
-          ...current,
-          active: {
-            conversationId: "conversation",
-            requestId: input.requestId,
-            turn: {
-              turnId: "turn",
-              conversationId: "conversation",
-              requestId: input.requestId,
-              action: "generate" as const,
-              status: "running" as const,
-              stage: "running",
-              target: {
-                canvasId: "canvas",
-                nodeId: "model",
-                connectionId: "c1",
-              },
-              tools: [],
-              createdAt: "2026-10-18T00:00:00.000Z",
-              updatedAt: "2026-10-18T00:00:00.000Z",
-            },
-          },
-        };
-        for (const listener of listeners) listener();
-        return ok({
-          conversationId: "conversation",
-          requestId: input.requestId,
-        });
-      }),
-    } as unknown as AgentConversationService;
-    await render({
-      ...props,
-      agentConversation: { ...props.agentConversation!, service },
+    const { props } = fixture();
+    submitNodeTerminalPromptMock.mockImplementationOnce(async () => {
+      const session = {
+        sessionId: "term-running-1",
+        toolId: "codex" as const,
+        title: "Codex",
+        state: "live" as const,
+        cols: 120,
+        rows: 30,
+        pid: 1,
+        exitCode: null,
+        canvasId: "canvas",
+        nodeId: "model",
+        serviceConnectionId: "c1",
+        model: "model-a",
+        createdAt: "2026-11-23T00:00:00.000Z",
+        status: { state: "working" as const, updatedAt: "2026-11-23T00:00:01.000Z" }
+      };
+      agentTerminalDockStore.addOrActivateSession(session, { open: false });
+      return { ok: true, value: { session, reused: false } };
     });
+    await render(props);
+    await select("模型", "模型 A");
     await input("textarea", "生成台灯");
     await act(async () => generate().click());
     const primary = () =>
@@ -837,12 +875,11 @@ describe("统一 Agent 创作入口", () => {
     expect(props.agentConversation!.onOpenDetail).not.toHaveBeenCalled();
     expect(primary().textContent).toBe("执行中");
     expect(primary().disabled).toBe(true);
-    // 详情仍可就近展开，主工具栏固定保留五个调用控件。
+    // 终端详情按钮就近可点开。
     const detailEntry = el.querySelector<HTMLButtonElement>(
       '[data-testid="authoring-generate-detail"]',
     )!;
-    expect(detailEntry.textContent).toBe("查看执行与对话");
-    expect(detailEntry.getAttribute("title")).toBe("执行中");
+    expect(detailEntry).not.toBeNull();
   });
 
   it("失败回执不谎称执行中：结果按失败呈现并保持禁用", async () => {
@@ -937,7 +974,7 @@ it("参考图在提示词上方，助手、模型和 Variant 收在提示词下�
   };
   props.sourceSelection!.connections = [
     {
-      connectionId: "c1",
+      connectionId: TERM_C1,
       label: "Codex",
       ready: true,
       models: [
@@ -1006,10 +1043,13 @@ it("参考图在提示词上方，助手、模型和 Variant 收在提示词下�
   ).not.toContain("high");
   await select("模型", "high");
   await act(async () => generate().click());
-  expect(vi.mocked(service.submitTurn).mock.calls[0]![0].entry).toMatchObject({
+  expect(submitNodeTerminalPromptMock).toHaveBeenCalledWith(expect.objectContaining({
     model: "model-a",
-    reasoningEffort: "high",
-  });
+    prompt: "改成四层建筑",
+    toolId: "codex",
+    serviceConnectionId: "c1",
+  }));
+  expect(service.submitTurn).not.toHaveBeenCalled();
   await act(async () => root.render(<div />));
   await render(props);
   expect(el.querySelector('button[aria-label="生成参数"]')!.textContent).toContain(
@@ -1082,14 +1122,8 @@ it("MCP 按钮只复制公开地址和当前目标指引，失败可重试，切
   expect(copyText.mock.calls.at(-1)![0]).not.toContain("model-1");
 });
 
-it("text uses assistant selection without a Task directory and accepts another round before the first HTTP response", async () => {
+it("text uses Herdr terminal path without a Task directory and submits independent prompts", async () => {
   const f = fixture({ getDataScopeId: () => "text-continuous" });
-  f.service.submitTurn = vi.fn(
-    () =>
-      new Promise<Awaited<ReturnType<AgentConversationService["submitTurn"]>>>(
-        () => undefined,
-      ),
-  );
   const props: AuthoringGenerationProps = {
     ...f.props,
     mode: "text",
@@ -1103,7 +1137,7 @@ it("text uses assistant selection without a Task directory and accepts another r
   };
   rememberAssistantPreference("text-continuous", {
     sourceId: "sdk",
-    connectionId: "c1",
+    connectionId: TERM_C1,
     model: "model-a",
   });
   await render(props);
@@ -1111,25 +1145,18 @@ it("text uses assistant selection without a Task directory and accepts another r
   await act(async () => {
     generate().click();
   });
-  expect(f.service.submitTurn).toHaveBeenCalledTimes(1);
+  expect(submitNodeTerminalPromptMock).toHaveBeenCalledTimes(1);
   await input("textarea", "second independent draft");
   expect(generate().disabled).toBe(false);
   await act(async () => {
     generate().click();
   });
-  expect(f.service.submitTurn).toHaveBeenCalledTimes(2);
-  const requests = vi
-    .mocked(f.service.submitTurn)
-    .mock.calls.map(([request]) => request);
-  expect(requests.map((request) => request.entry)).toMatchObject([
-    { mode: "text", prompt: "", model: "model-a" },
-    { mode: "text", prompt: "second independent draft", model: "model-a" },
+  expect(submitNodeTerminalPromptMock).toHaveBeenCalledTimes(2);
+  expect(submitNodeTerminalPromptMock.mock.calls.map(([req]) => req)).toMatchObject([
+    { mode: "text", nodeId: "text-node", prompt: "", model: "model-a" },
+    { mode: "text", nodeId: "text-node", prompt: "second independent draft", model: "model-a" },
   ]);
-  expect(requests[0]!.requestId).not.toBe(requests[1]!.requestId);
-  await act(async () => root.render(<div />));
-  await render(props);
-  expect(el.querySelector("textarea")!.value).toBe("second independent draft");
-  expect(f.service.submitTurn).toHaveBeenCalledTimes(2);
+  expect(f.service.submitTurn).not.toHaveBeenCalled();
 });
 
 it("text keeps drafts on target switches and disables submission in read-only sessions", async () => {

@@ -37,7 +37,6 @@ import {
 import type { AgentConversationSnapshotView } from "../../contract/agent-conversation.js";
 import type { AuthoringGenerationProps } from "../../contract/authoring.js";
 import { assistantInputController } from "../../services/assistant-execution/controller.js";
-import { assistantConversationPort } from "../../services/assistant-execution/conversation-port.js";
 import type {
   AgentConversationSubmitInput,
   AgentConversationSubmitResult,
@@ -45,6 +44,9 @@ import type {
 import { reasoningEffortsOf, type AgentReasoningEffort } from "@woohaa3/contracts";
 import "../../plugins/task-execution/execution-panel/execution-panel.css";
 import "../../plugins/task-execution/authoring-generate-panel.css";
+
+const LEGACY_CONNECTION_MIGRATION_REASON =
+  "当前所选为旧版助手连接，已不支持直接执行，请切换本机 Agent 工具或模型提供商。";
 
 // 以页面 service 的生命周期隔离临时草稿，切到详情或设置后可恢复；不写浏览器持久存储。
 type TerminalPick = {
@@ -181,6 +183,7 @@ export function AssistantAuthoringComposer(props: AuthoringGenerationProps) {
   const [terminalPick, setTerminalPick] = useState<TerminalPick | null>(null);
   const [terminalNotice, setTerminalNotice] = useState("");
   const [terminalBusy, setTerminalBusy] = useState(false);
+  const terminalSubmittingRef = useRef(false);
   const busy = input.busy || terminalBusy;
   useEffect(() => {
     props.onDraftStateChange?.({ hasDraft: prompt.trim().length > 0, busy });
@@ -211,7 +214,26 @@ export function AssistantAuthoringComposer(props: AuthoringGenerationProps) {
       modelSelection: decoded.kind === "provider" && matched.models.length > 0 ? "explicit" : "tool-default",
     };
   }, [terminalPick, delivery, directoryView?.connections, preference?.connectionId, selection?.selectedConnectionId]);
-  const activeTerminalPick = terminalPick ?? restoredTerminal;
+  const validTerminalPick = useMemo<TerminalPick | null>(() => {
+    if (!terminalPick) return null;
+    const pool = directoryView?.connections ?? [];
+    if (pool.length === 0 && connections.length === 0) return null;
+    const live = pool.find((item) => item.connectionId === terminalPick.connectionId);
+    if (live) {
+      return {
+        ...terminalPick,
+        name: live.name,
+        ready: live.ready,
+        ...(live.reason ? { reason: live.reason } : {}),
+        models: live.models,
+      };
+    }
+    if (connections.some((item) => item.connectionId === terminalPick.connectionId)) {
+      return terminalPick;
+    }
+    return null;
+  }, [terminalPick, directoryView?.connections, connections]);
+  const activeTerminalPick = validTerminalPick ?? restoredTerminal;
   const sourceId = delivery
     ? (deliveryInput?.adapterId ?? "")
     : (activeTerminalPick?.adapterId ?? selection?.selectedSourceId ?? "");
@@ -287,27 +309,18 @@ export function AssistantAuthoringComposer(props: AuthoringGenerationProps) {
       });
   };
   const decodedTerminal = connectionId ? decodeTerminalConnectionId(connectionId) : null;
-  const missingRequiredModel = (
+  const legacyConnectionSelected = Boolean(connectionId && !decodedTerminal);
+  const missingRequiredModel = Boolean(
     decodedTerminal
-      ? decodedTerminal.kind === "provider" && (selectedConnection?.models?.length ?? 0) > 0
-      : props.mode === "text" || selectedConnection?.modelSelection === "explicit"
-  ) && !model.trim();
+      && decodedTerminal.kind === "provider"
+      && (selectedConnection?.models?.length ?? 0) > 0
+      && !model.trim(),
+  );
   const snapshot = useSyncExternalStore(
     service?.subscribe ?? noopSubscribe,
     service?.getSnapshot ?? (() => EMPTY_SNAPSHOT),
     service?.getSnapshot ?? (() => EMPTY_SNAPSHOT),
   );
-  const textRows =
-    props.mode === "text"
-      ? Object.values(snapshot.turnsByRequest ?? {}).filter(
-          (item) =>
-            item.turn.target.canvasId === props.canvasId &&
-            item.turn.target.nodeId === props.nodeId &&
-            ["queued", "running", "committing", "unknown"].includes(
-              item.turn.status,
-            ),
-        )
-      : [];
   const active =
     (input.accepted?.requestId
       ? snapshot.turnsByRequest?.[input.accepted.requestId]
@@ -435,16 +448,12 @@ export function AssistantAuthoringComposer(props: AuthoringGenerationProps) {
     void service.queryTurn(detailRequest).catch(() => undefined);
   }, [service, detailRequest, Boolean(inProgress), Boolean(delivery)]);
 
-  const port = service ? assistantConversationPort(service) : null;
   const submit = async () => {
-    if (!port) return;
-    if (input.pending) {
-      await controller.submit(input.pending.input, port);
-      return;
-    }
     if (
+      terminalSubmittingRef.current ||
       locked ||
       noConnection ||
+      legacyConnectionSelected ||
       (!selectedConnection?.ready && !toolDefault) ||
       !props.writable ||
       (props.mode !== "text" && !prompt.trim()) ||
@@ -455,92 +464,68 @@ export function AssistantAuthoringComposer(props: AuthoringGenerationProps) {
       props.mcpHint?.blockedReason
     )
       return;
-    if (!conversation || !service || !connectionId) return;
-    if (decodedTerminal) {
-      const promptText = props.mode === "text" ? prompt : prompt.trim();
-      const nodeTitle = nodeTitleOf(props.canvasId, props.nodeId, props.worldScope);
-      const roleId = roleIdForTarget({ ...(props.mode ? { mode: props.mode } : {}), ...(props.worldScope ? { worldScope: props.worldScope } : {}) });
-      const toolId: AgentCatalogToolId = decodedTerminal.kind === "custom" ? "custom" : decodedTerminal.toolId;
-      setTerminalBusy(true);
-      try {
-        const result = await submitNodeTerminalPrompt({
+    if (!service || !connectionId) return;
+    if (!decodedTerminal) {
+      setTerminalNotice(LEGACY_CONNECTION_MIGRATION_REASON);
+      return;
+    }
+    const promptText = props.mode === "text" ? prompt : prompt.trim();
+    const nodeTitle = nodeTitleOf(props.canvasId, props.nodeId, props.worldScope);
+    const roleId = roleIdForTarget({ ...(props.mode ? { mode: props.mode } : {}), ...(props.worldScope ? { worldScope: props.worldScope } : {}) });
+    const toolId: AgentCatalogToolId = decodedTerminal.kind === "custom" ? "custom" : decodedTerminal.toolId;
+    const canvas = workingCanvasOf(woohaa3CanvasStore.getState()) ?? woohaa3CanvasStore.getState().canvas;
+    const linkedImageNodeIds = canvas?.document.edges
+      ?.filter((edge) => edge.target === props.nodeId || edge.source === props.nodeId)
+      .flatMap((edge) => [edge.source, edge.target])
+      .filter((id) => id !== props.nodeId && canvas.document.nodes.some((n) => n.id === id && n.type === "image")) ?? [];
+    terminalSubmittingRef.current = true;
+    setTerminalBusy(true);
+    try {
+      const result = await submitNodeTerminalPrompt({
+        canvasId: props.canvasId,
+        nodeId: props.nodeId,
+        nodeTitle,
+        ...(props.mode ? { mode: props.mode } : {}),
+        ...(props.worldScope ? { worldScope: props.worldScope } : {}),
+        ...(props.mode === "world" && props.worldScope?.kind === "scene-area"
+          ? { allowSceneAreaExpansion: input.draft.allowSceneAreaExpansion === true }
+          : {}),
+        toolId,
+        ...(decodedTerminal.kind === "custom" ? { customToolId: decodedTerminal.customToolId } : {}),
+        ...(decodedTerminal.kind === "provider" ? { serviceConnectionId: decodedTerminal.serviceConnectionId } : {}),
+        roleId,
+        ...(decodedTerminal.kind !== "provider" && model.trim() ? { model } : {}),
+        ...(decodedTerminal.kind === "provider" && model ? { model } : {}),
+        prompt: promptText,
+        assistantName: activeTerminalPick?.name ?? selectedConnection?.label ?? toolId,
+        ...(linkedImageNodeIds.length > 0 ? { referenceNodeIds: linkedImageNodeIds } : {}),
+        initialContext: terminalInitialContext({
           canvasId: props.canvasId,
           nodeId: props.nodeId,
           nodeTitle,
-          ...(props.mode ? { mode: props.mode } : {}),
-          ...(props.worldScope ? { worldScope: props.worldScope } : {}),
-          ...(props.mode === "world" && props.worldScope?.kind === "scene-area"
-            ? { allowSceneAreaExpansion: input.draft.allowSceneAreaExpansion === true }
-            : {}),
-          toolId,
-          ...(decodedTerminal.kind === "custom" ? { customToolId: decodedTerminal.customToolId } : {}),
-          ...(decodedTerminal.kind === "provider" ? { serviceConnectionId: decodedTerminal.serviceConnectionId } : {}),
+          mode: props.mode,
           roleId,
-          ...(decodedTerminal.kind !== "provider" && model.trim() ? { model } : {}),
-          ...(decodedTerminal.kind === "provider" && model ? { model } : {}),
           prompt: promptText,
-          assistantName: terminalPick?.name ?? selectedConnection?.label ?? toolId,
-          initialContext: terminalInitialContext({
-            canvasId: props.canvasId,
-            nodeId: props.nodeId,
-            nodeTitle,
-            mode: props.mode,
-            roleId,
-            prompt: promptText,
-          }),
-        });
-        if (result.ok) {
-          setPrompt("");
-          setTerminalNotice("");
-        } else {
-          setTerminalNotice(result.error);
-        }
-      } finally {
-        setTerminalBusy(false);
+        }),
+      });
+      if (result.ok) {
+        controller.edit({ prompt: "", allowSceneAreaExpansion: false });
+        setTerminalNotice("");
+      } else {
+        setTerminalNotice(result.error);
       }
-      return;
+    } finally {
+      terminalSubmittingRef.current = false;
+      setTerminalBusy(false);
     }
-    const entry = {
-      action: "generate" as const,
-      canvasId: props.canvasId,
-      nodeId: props.nodeId,
-      mode: props.mode,
-      ...(props.worldScope ? { worldScope: props.worldScope } : {}),
-      ...(props.mode === "world" && props.worldScope?.kind === "scene-area" ? { allowSceneAreaExpansion: input.draft.allowSceneAreaExpansion === true } : {}),
-      roleId: roleIdForTarget({ ...(props.mode ? { mode: props.mode } : {}), ...(props.worldScope ? { worldScope: props.worldScope } : {}) }),
-      connectionId,
-      ...(selectedConnection?.binding
-        ? { connection: selectedConnection.binding }
-        : {}),
-      ...(model ? { model } : {}),
-      ...(effort ? { reasoningEffort: effort } : {}),
-      ...(props.expectedContentHash
-        ? { expectedContentHash: props.expectedContentHash }
-        : {}),
-      prompt: props.mode === "text" ? prompt : prompt.trim(),
-    };
-    await (
-      props.mode === "text" ? controller.submitIndependent : controller.submit
-    )(
-      {
-        canvasId: props.canvasId,
-        adapterId: sourceId,
-        connectionId,
-        ...(conversation.conversationId
-          ? { conversationId: conversation.conversationId }
-          : {}),
-        entry,
-      },
-      port,
-    );
   };
 
   const terminalDetail = nodeTerminal ? resolveTerminalDetailAction(nodeTerminal.status) : null;
   const reason =
-    terminalNotice ||
     referenceError ||
     selection?.error ||
     selection?.blockedReason ||
+    (legacyConnectionSelected ? LEGACY_CONNECTION_MIGRATION_REASON : null) ||
     (selectedConnection && !selectedConnection.ready && !toolDefault
       ? (selectedConnection.reason ?? "助手尚未就绪，请检查连接")
       : null) ||
@@ -632,12 +617,10 @@ export function AssistantAuthoringComposer(props: AuthoringGenerationProps) {
         assistant={service ? <AssistantConfiguration service={service} connectionId={connectionId ?? ""} model={model} purpose={props.mode ?? "world"}
           open={openSelector === "assistant"} onOpenChange={open => setOpenSelector(current => open ? "assistant" : current === "assistant" ? null : current)} disabled={locked || !!selection?.loading} onManage={props.onAuthorize}
           reasonFor={(c) => {
-            if (decodeTerminalConnectionId(c.connectionId)) {
-              return !c.ready ? c.reason || "助手尚未就绪" : undefined;
+            if (!decodeTerminalConnectionId(c.connectionId)) {
+              return "旧版助手连接已停用，请切换本机 Agent 工具或模型提供商";
             }
-            const entry = connections.find(e => e.connectionId === c.connectionId);
-            if (!entry) return "此连接不支持当前用途";
-            return !entry.ready ? entry.reason || "助手尚未就绪" : undefined;
+            return !c.ready ? c.reason || "助手尚未就绪" : undefined;
           }}
           onSelect={(c, value) => {
             const key = `${c.adapterId}:${c.connectionId}`;
@@ -691,80 +674,7 @@ export function AssistantAuthoringComposer(props: AuthoringGenerationProps) {
                   {terminalDetail.label}
                 </Button>
               ) : null}
-              {textRows.map((row, index) => (
-                <span key={row.requestId} className="authoring-generate__run">
-                  <span>
-                    文本回合 {index + 1} ·{" "}
-                    {row.turn.status === "committing"
-                      ? "正在保存"
-                      : "生成中"}
-                  </span>
-                  <Button
-                    size="sm"
-                    tone="ghost"
-                    onClick={() =>
-                      conversation?.onOpenDetail({
-                        conversationId: row.conversationId,
-                        requestId: row.requestId,
-                        nodeId: props.nodeId,
-                      })
-                    }
-                  >
-                    查看此回合
-                  </Button>
-                  <Button
-                    size="sm"
-                    tone="ghost"
-                    disabled={!props.writable || deliveryActions.busy}
-                    onClick={() =>
-                      void deliveryActions.perform(async () => {
-                        const result = await service!.cancelTurn(row.requestId);
-                        if (result.ok) await service!.queryTurn(row.requestId);
-                        return result;
-                      })
-                    }
-                  >
-                    停止此回合
-                  </Button>
-                </span>
-              ))}
-              {props.mode === "text"
-                ? input.submissions.map((item) => (
-                    <span key={item.requestId}>
-                      {item.busy ? (
-                        "正在受理文本回合…"
-                      ) : (
-                        <Button
-                          size="sm"
-                          tone="ghost"
-                          onClick={() => {
-                            if (port)
-                              void controller.querySubmission(
-                                item.requestId,
-                                port,
-                              );
-                          }}
-                        >
-                          查询提交结果
-                        </Button>
-                      )}
-                    </span>
-                  ))
-                : null}
-              {!delivery && input.pending ? (
-                <Button
-                  size="sm"
-                  tone="ghost"
-                  disabled={busy}
-                  onClick={() => {
-                    if (port) void controller.query(port);
-                  }}
-                >
-                  查询结果
-                </Button>
-              ) : null}
               {!nodeTerminal &&
-              !textRows.length &&
               detail &&
               detailConversation &&
               detailRequest ? (
@@ -873,6 +783,9 @@ export function AssistantAuthoringComposer(props: AuthoringGenerationProps) {
         >
           {reason}
         </p>
+      ) : null}
+      {!delivery && terminalNotice && !reason ? (
+        <p className="authoring-generate__reason">{terminalNotice}</p>
       ) : null}
       {configurationNotice ? <p className="authoring-generate__notice">{configurationNotice}</p> : null}
       {notice ? (

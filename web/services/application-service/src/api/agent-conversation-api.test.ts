@@ -54,7 +54,6 @@ async function boot(options: {
   authenticator?: ApplicationRequestAuthenticator;
   connections?: AgentConnectionRegistry;
   assistantText?: import("../extensions/assistant-text-service.js").AssistantTextService;
-  imageDirectorScene?: import("../extensions/image-director-scene-service.js").ImageDirectorSceneService;
   access?: import("@woohaa3/contracts").ApplicationExtensionCanvasAccessFacade;
 } = {}) {
   const handler = createAgentConversationApiHandler({
@@ -62,7 +61,6 @@ async function boot(options: {
     serviceConnections: options.serviceConnections,
     serviceConnectionProviders: options.serviceConnectionProviders,
     assistantText: options.assistantText,
-    imageDirectorScene: options.imageDirectorScene,
     ...(options.basePath ? { basePath: options.basePath } : {}),
     ...(options.discovery ? { mcpDiscovery: options.discovery } : {}),
     ...(options.connections ? { connections: options.connections } : {}),
@@ -97,22 +95,6 @@ const READY: McpBuiltinDiscoveryView = {
   ],
   checkedAt: "2026-10-13T00:00:00.000Z"
 };
-
-it("image director API rejects private fields and derives the owner and connection", async () => {
-  const service = serviceStub();
-  service.readConversation = () => ({ ok: true, snapshot: { conversation: { canvasId: "canvas", adapterId: "adapter" } } } as never);
-  service.resolveConnectionBinding = async () => ({ ok: true, binding: { connectionId: "connection", adapterId: "adapter", configRevision: 1, credentialEpoch: 1 } });
-  const accept = vi.fn(async () => ({ ok: true, conversation: {}, turn: {}, reused: false }));
-  const { base } = await boot({ service, imageDirectorScene: { accept } as never });
-  const entry = { action: "generate", canvasId: "canvas", nodeId: "image", model: "model", connectionId: "connection", roleId: "test/scene-director", prompt: "build" };
-  const path = `${base}/api/agent-conversations/conversations/conversation/image-director-scenes`;
-  const post = (body: unknown) => fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  expect((await post({ requestId: "request", entry: { ...entry, owner: "forged" } })).status).toBe(400);
-  expect((await post({ requestId: "request", entry: { ...entry, mode: "world", worldScope: { kind: "scene-area", areaId: "area" } } })).status).toBe(400);
-  expect(accept).not.toHaveBeenCalled();
-  expect((await post({ requestId: "request", entry })).status).toBe(200);
-  expect(accept).toHaveBeenCalledWith(expect.objectContaining({ owner: "user-a", canvasId: "canvas", connection: { connectionId: "connection", adapterId: "adapter", configRevision: 1, credentialEpoch: 1 } }));
-});
 
 describe("Agent 会话 API · MCP 真实发现", () => {
   it("返回注入的真实发现与当前 origin 的外部指引", async () => {

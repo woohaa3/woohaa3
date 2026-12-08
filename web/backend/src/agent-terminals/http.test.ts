@@ -513,4 +513,88 @@ describe("agent terminal http", () => {
     expect(params.providerInjection?.apiKey).toBeUndefined();
     expect(JSON.stringify(params)).not.toContain("resolved-secret-must-stay-in-vault");
   });
+
+  it("materializes referenceNodeIds image files into workspace references/ and injects local path into initialPrompt", async () => {
+    const { existsSync, mkdtempSync, readFileSync } = await import("node:fs");
+    const workspaceDir = mkdtempSync(path.join(os.tmpdir(), "agent-term-refs-"));
+    // Minimal valid 2x3 PNG header (signature + IHDR with width=2, height=3)
+    const pngBytes = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03,
+      0x08, 0x06, 0x00, 0x00, 0x00
+    ]);
+    const created = vi.fn(async (params: Record<string, unknown>) => ({ sessionId: "term-ref-1", ...params, state: "live" }));
+    const base = await serve({
+      client: { terminalCreate: created } as never,
+      store: createAgentTerminalStore({ filePath: path.join(os.tmpdir(), `agent-tools-ref-${Date.now()}.json`) }),
+      actorFor: async () => ({ owner: "dev-admin", administrator: true, canUseSite: true }),
+      originGuard: () => ({ ok: true }),
+      toolCatalog: () => ["get_world_context", "edit_world_model"],
+      toolGrants: { issue: () => undefined, revoke: () => undefined, list: () => [] },
+      canvasWorkspaces: { location: async () => workspaceDir },
+      readMedia: async (storageKey) => {
+        expect(storageKey).toBe("assets/img-1.png");
+        return { bytes: pngBytes, contentType: "image/png" };
+      },
+      canvas: {
+        sync: {
+          registry: {
+            resolve: async () => ({
+              exportCanvas: () => ({
+                ok: true,
+                canvas: {
+                  document: {
+                    nodes: [
+                      { id: "img-node-1", type: "image", position: { x: 0, y: 0 } },
+                      { id: "area-node-1", type: "scene-area", position: { x: 0, y: 200 } }
+                    ]
+                  },
+                  nodeData: {
+                    "img-node-1": { title: "客厅参考图", outputAssetId: "asset-img-1" },
+                    "area-node-1": { sceneArea: { kind: "scene-area", areaId: "area-ref-1" } }
+                  },
+                  assets: [
+                    { id: "asset-img-1", status: "ready", mediaKind: "image", title: "客厅参考图", metadata: { storageKey: "assets/img-1.png" } }
+                  ]
+                }
+              })
+            })
+          }
+        },
+        assistantWorld: {
+          issue: async () => ({
+            ok: true,
+            contextId: "ctx-ref-1",
+            scope: { scope: { kind: "scene-area" as const, areaId: "area-ref-1" }, version: "v1" }
+          }),
+          cancel: vi.fn(),
+          settleRun: vi.fn()
+        }
+      } as never
+    });
+
+    const res = await fetch(`${base}/api/agent-terminals`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        toolId: "codex",
+        canvasId: "canvas-ref",
+        nodeId: "area-node-1",
+        mode: "world",
+        worldScope: { kind: "scene-area", areaId: "area-ref-1" },
+        referenceNodeIds: ["img-node-1"],
+        initialContext: "根据图片搭建客厅 3D 场景"
+      })
+    });
+    expect(res.status).toBe(201);
+    const expectedPath = path.join(workspaceDir, "references", "img-node-1.png");
+    expect(existsSync(expectedPath)).toBe(true);
+    expect(Buffer.compare(readFileSync(expectedPath), pngBytes)).toBe(0);
+    const createArg = created.mock.calls[0]?.[0] as { initialPrompt?: string };
+    expect(createArg.initialPrompt).toContain(expectedPath);
+    expect(createArg.initialPrompt).toContain("./references/img-node-1.png");
+    expect(createArg.initialPrompt).toContain("画幅 2x3");
+    expect(createArg.initialPrompt).toContain("客厅参考图");
+  });
 });

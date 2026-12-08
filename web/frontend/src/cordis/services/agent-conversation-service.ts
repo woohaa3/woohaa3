@@ -260,10 +260,10 @@ export function createAgentConversationService(
   };
 
   const submit = async (
-    input: AgentConversationSubmitInput & { requestId: string }, imageDirector = false
+    input: AgentConversationSubmitInput & { requestId: string }
   ): Promise<AgentConversationResult<AgentConversationSubmitResult>> => {
     const submittedScope = dataScopeId();
-    publish({ loading: true, error: null, ...(!imageDirector ? { pendingSubmissions: { ...snapshot.pendingSubmissions, [input.requestId]: input.entry } } : {}) });
+    publish({ loading: true, error: null, pendingSubmissions: { ...snapshot.pendingSubmissions, [input.requestId]: input.entry } });
     const clearPending = () => {
       if (submittedScope !== dataScopeId()) return;
       const pendingSubmissions = { ...snapshot.pendingSubmissions };
@@ -283,15 +283,13 @@ export function createAgentConversationService(
           }
         }
       }
-      const conversation = await ensureConversation(imageDirector ? { ...input, conversationId: undefined, entry: { ...input.entry, nodeId: undefined } } : input);
+      const conversation = await ensureConversation(input);
       if (!conversation.ok) {
         if (submittedScope === dataScopeId()) publish({ loading: false, error: conversation.error });
         return conversation;
       }
       if (submittedScope !== dataScopeId()) return { ok: false, code: "identity-changed", error: "Assistant identity changed" };
-      const accept = imageDirector ? remote.acceptImageDirectorScene : remote.accept;
-      if (!accept) return { ok: false, code: "unavailable", error: "图片场景创建不可用" };
-      const accepted = await accept(conversation.value, { requestId: input.requestId, entry: input.entry });
+      const accepted = await remote.accept(conversation.value, { requestId: input.requestId, entry: input.entry });
       if (!accepted.ok) {
         if (submittedScope === dataScopeId()) {
           // 版本冲突可能由本请求触发的执行器迁移造成：清掉目录缓存并让宿主重读，
@@ -330,7 +328,6 @@ export function createAgentConversationService(
     } finally { clearPending(); }
   };
   const submitTurn: AgentConversationService["submitTurn"] = input => submit(input);
-  const submitImageDirectorScene: NonNullable<AgentConversationService["submitImageDirectorScene"]> = input => submit(input, true);
 
   const queries = new Map<string, ReturnType<AgentConversationService["queryTurn"]>>();
   const queryTurn: AgentConversationService["queryTurn"] = (requestId) => {
@@ -555,7 +552,6 @@ export function createAgentConversationService(
     switchConnection,
     readConversation,
     submitTurn,
-    submitImageDirectorScene,
     queryTurn,
     locateTurnByRun,
     retryTextSave: async (requestId: string) => {

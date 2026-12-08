@@ -334,6 +334,11 @@ export async function createBackendService(options: BackendServiceOptions = {}):
     toolGrants: service("toolGrants"),
     canvas: service("canvas"),
     canvasWorkspaces: service("application").service.canvasAgentWorkspaces(),
+    readMedia: async (storageKey, canvasId) => {
+      const read = service("media").port().resources?.read;
+      if (!read) throw new Error("媒体读取端口未装配");
+      return read(storageKey, canvasId);
+    },
     settings: service("config")
   });
   const runtimeComponents = createRuntimeComponentsHandler({

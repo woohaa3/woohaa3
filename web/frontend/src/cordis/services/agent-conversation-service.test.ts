@@ -74,19 +74,6 @@ describe("Agent 角色提交前匹配", () => {
 });
 
 describe("exact assistant request reads", () => {
-  it("creates an independent director conversation without source-image pending state or conversation reuse", async () => {
-    const findForTarget = vi.fn();
-    const create = vi.fn(async () => ({ ok: true as const, value: { conversation: summary({ conversationId: "new-director" }) } }));
-    const acceptImageDirectorScene = vi.fn(async () => ({ ok: true as const, value: { conversation: summary({ conversationId: "new-director", nodeId: "director" }), turn: turn({ target: { canvasId: "cv", nodeId: "director", delivery: { purpose: "image-director-scene", domainRequestId: "new", attemptId: "1", nodeId: "director" } } }), reused: false } }));
-    const service = createAgentConversationService({ remote: fakeRemote({ findForTarget, create, acceptImageDirectorScene }) });
-    const pending = service.submitImageDirectorScene!({ canvasId: "cv", requestId: "new", connectionId: "connection", entry: { action: "discuss", canvasId: "cv", nodeId: "image", model: "model", prompt: "build" } });
-    expect(service.getSnapshot().pendingSubmissions).toBeUndefined();
-    expect((await pending).ok).toBe(true);
-    expect(findForTarget).not.toHaveBeenCalled();
-    expect(create).toHaveBeenCalledWith({ canvasId: "cv", connectionId: "connection" });
-    expect(service.getSnapshot().active?.turn.target.nodeId).toBe("director");
-    expect(service.getSnapshot().conversations.some(conversation => conversation.nodeId === "image")).toBe(false);
-  });
   it("deduplicates concurrent reads and retains independent targets in reverse response order", async () => {
     const pending = new Map<string, (value: Awaited<ReturnType<AgentConversationRemote["query"]>>) => void>();
     const query = vi.fn((id: string) => new Promise<Awaited<ReturnType<AgentConversationRemote["query"]>>>(resolve => pending.set(id, resolve)));

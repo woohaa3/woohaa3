@@ -117,66 +117,6 @@ export type VideoFocusService = {
 };
 
 /**
- * group 批量执行 capability（由 Task Execution Plugin 提供；
- * change: add-canvas-node-grouping，任务 3.4b；
- * change: 2026-10-16-add-group-selection-toolbar，design D3/D4/D5/D6）。
- *
- * 横条的「批量执行」与右键的「批量执行」按此 key 查找同一 service；缺失时两者都不出现。
- * 该 service 是**跨 feature 契约**：分组提交业务实现（草稿、预检、锁、快照）留在
- * task-execution，横条/右键只消费本接口。
- */
-export const GROUP_RUN_SERVICE = "groupRun";
-
-/** 分组预览中单个成员的跳过类别（供摘要按类别折叠展示）。 */
-export type GroupRunSkipCategory =
-  | "not-runnable"
-  | "running"
-  | "model-unavailable"
-  | "input-missing"
-  | "invalidated";
-
-export type GroupRunPreviewEntry = {
-  nodeId: string;
-  category: GroupRunSkipCategory;
-  reason: string;
-};
-
-/**
- * 分组可提交预览（只读，不产生请求/runId/任务状态）。
- *
- * `count` 为 N（当前可提交且未运行/未被本地预占的叶子数）；`enabled` 综合写权限、目录与 N。
- */
-export type GroupRunPreview = {
-  groupId: string;
-  count: number;
-  skipped: GroupRunPreviewEntry[];
-  enabled: boolean;
-  /** 主动作禁用原因（`enabled` 为 false 时非空）。 */
-  reason?: string;
-};
-
-/** 一批提交结束的结果摘要（绑定起始 canvasId/groupId）。 */
-export type GroupRunSummary = {
-  groupId: string;
-  accepted: string[];
-  skipped: Array<{ nodeId: string; reason: string }>;
-  failed: Array<{ nodeId: string; error: string }>;
-};
-
-export type GroupRunService = {
-  /** 只读预览当前可提交数量 N 与跳过原因；不发请求、不生成 runId。 */
-  preview(groupNodeId: string): GroupRunPreview;
-  /** 运行一个 group 的全部可运行叶子；返回 accepted/skipped/failed 摘要。 */
-  runGroup(groupNodeId: string, origin?: import("./task-execution/execution-launch.js").ExecutionOrigin): Promise<GroupRunSummary>;
-  /** 该分组是否正在编排一批请求（横条/右键共用的「提交中」门禁）。 */
-  isSubmitting(groupNodeId: string): boolean;
-  /** 订阅提交编排与预览相关状态变化；返回退订函数（随 page scope 释放）。 */
-  subscribe(listener: () => void): () => void;
-  /** 页面释放：停止未发出的请求并清理编排状态。 */
-  dispose(): void;
-};
-
-/**
  * 统一生成运行状态 feature capability
  * （change: 2026-10-12-unify-generation-history-strip，design D1/D2）。
  *

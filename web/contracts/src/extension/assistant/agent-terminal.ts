@@ -186,6 +186,8 @@ export type CreateAgentTerminalRequest = {
   initialContext?: string;
   /** 发送 initialContext 后是否自动回车执行（默认 true）。 */
   submitInitialContext?: boolean;
+  /** 附加参考画布节点 ID（例如图片转 3D 时的源图片节点）；宿主会将图片落入终端工作区目录并在上下文中给出本地路径。 */
+  referenceNodeIds?: string[];
 };
 
 /** 向终端注入画布选区/素材上下文的请求（`POST /api/agent-terminals/:sessionId/context`）。 */

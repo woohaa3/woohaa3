@@ -1,17 +1,42 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createEmptyWoohaa3ServerCanvas, IMAGE_DIRECTOR_SCENE_DEFAULT_PROMPT } from "@woohaa3/contracts";
 import { workingCanvasOf, woohaa3CanvasStore } from "../../services/canvas-state/index.js";
 import { ImageDirectorPanel, imageDirectorSceneExtension } from "./plugin.js";
 import { rememberAssistantPreference } from "../../services/assistant-execution/selection.js";
 
+const submitNodeTerminalPromptMock = vi.fn();
+vi.mock("../task-execution/agent-terminal-dock.js", () => ({
+  submitNodeTerminalPrompt: (...args: unknown[]) => submitNodeTerminalPromptMock(...args),
+}));
+
+afterEach(() => {
+  submitNodeTerminalPromptMock.mockReset();
+});
+
 it("keeps model-specific effort drafts when the creation dialog closes and reopens", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const scope = "director-effort-drafts";
-  rememberAssistantPreference(scope, { sourceId: "adapter", connectionId: "connection", model: "a", reasoningEffort: "high" });
-  const service = { getDataScopeId: () => scope, listConnections: async () => ({ ok: true, value: [{ connectionId: "connection", adapterId: "adapter", name: "助手", ready: true, capabilities: { tools: true, targets: ["world"], textDelivery: { imageInput: true, maxImages: 1 } }, models: [{ id: "a", label: "模型 A", reasoningEfforts: ["high"] }, { id: "b", label: "模型 B", reasoningEfforts: ["low"] }] }] }) };
+  rememberAssistantPreference(scope, { sourceId: "agent-catalog", connectionId: "terminal:provider:conn-1:codex", model: "a", reasoningEffort: "high" });
+  const service = {
+    getDataScopeId: () => scope,
+    listConnections: async () => ({
+      ok: true,
+      value: [{
+        connectionId: "terminal:provider:conn-1:codex",
+        adapterId: "agent-catalog",
+        name: "助手",
+        ready: true,
+        capabilities: { tools: true, targets: ["world"], textDelivery: { imageInput: true, maxImages: 1 } },
+        models: [
+          { id: "a", label: "模型 A", reasoningEfforts: ["high"] },
+          { id: "b", label: "模型 B", reasoningEfforts: ["low"] }
+        ]
+      }]
+    })
+  };
   const ctx = { get: () => service, canvasSession: { isWritable: () => true }, canvasNavigation: { openDialog: vi.fn() } };
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   const render = (key: string) => root.render(<ImageDirectorPanel key={key} ctx={ctx as never} canvasId={scope} nodeId="image" visible onClose={() => {}} />);
@@ -27,44 +52,118 @@ it("keeps model-specific effort drafts when the creation dialog closes and reope
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });
 
-it("uses the original dialog and assistant toolbar, then closes on explicit generation", async () => {
+it("creates a director scene-area on canvas, selects it, and launches a Herdr world terminal inside it", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const canvas = createEmptyWoohaa3ServerCanvas("dialog-test");
-  canvas.document.nodes.push({ id: "image", type: "image", position: { x: 0, y: 0 } });
+  canvas.document.nodes.push({ id: "image", type: "image", position: { x: 100, y: 80 } });
+  canvas.nodeData.image = { title: "客厅参考图", outputAssetId: "asset-1" };
+  canvas.assets.push({ id: "asset-1", mediaKind: "image", status: "ready", source: "uploaded", title: "客厅参考图", createdAt: "2026-11-03T00:00:00Z" } as never);
   woohaa3CanvasStore.getState().applyRemoteCanvas(canvas);
-  rememberAssistantPreference("dialog-test", { sourceId: "adapter", connectionId: "connection", model: "model", reasoningEffort: "" });
-  const submitImageDirectorScene = vi.fn(async (_input: { requestId: string }) => ({ ok: true, value: { conversationId: "conversation", turn: { target: { nodeId: "director" } } } }));
-  const listConnections = vi.fn(async () => ({ ok: true, value: [{ connectionId: "connection", adapterId: "adapter", name: "助手", ready: true, capabilities: { tools: true, targets: ["world"], textDelivery: { imageInput: true, maxImages: 1 } }, models: [{ id: "model", label: "模型" }] }] }));
-  const service = { getDataScopeId: () => "dialog-test", listConnections, submitImageDirectorScene };
+  rememberAssistantPreference("dialog-test", { sourceId: "agent-catalog", connectionId: "terminal:tool:codex", model: "", reasoningEffort: "" });
+  const listConnections = vi.fn(async () => ({
+    ok: true,
+    value: [{
+      connectionId: "terminal:tool:codex",
+      adapterId: "agent-catalog",
+      name: "Codex CLI",
+      authMode: "local-login",
+      ready: true,
+      capabilities: { tools: true, targets: ["world"], textDelivery: { imageInput: true, maxImages: 8 } },
+      models: []
+    }]
+  }));
+  submitNodeTerminalPromptMock.mockResolvedValue({ ok: true, value: { session: { sessionId: "term-1" }, reused: false } });
+  const record = vi.fn(async () => ({ ok: true, entry: {} }));
+  const service = { getDataScopeId: () => "dialog-test", listConnections };
   const openDialog = vi.fn(), onClose = vi.fn();
-  const ctx = { get: () => service, applicationRemote: { transport: { request: async () => ({ ok: true, data: null }) } }, canvasSession: { isWritable: () => true }, canvasNavigation: { openDialog } };
+  const ctx = {
+    get: () => service,
+    applicationRemote: { transport: { request: async () => ({ ok: true, data: null }) } },
+    canvasSession: { isWritable: () => true },
+    canvasNavigation: { openDialog },
+    canvasEdit: { record },
+    canvasRuntime: { controller: () => ({ selectNode: vi.fn() }) }
+  };
   const host = document.createElement("div"), root = createRoot(host);
   const intent = { accept: vi.fn(), cancel: vi.fn() };
   const beginSelection = vi.fn(() => intent);
   await act(async () => root.render(<ImageDirectorPanel ctx={ctx as never} canvasId="dialog-test" nodeId="image" visible onClose={onClose} beginSelection={beginSelection} />));
   expect(host.querySelector(".dlg--md .dlg__header .dlg__title")?.textContent).toBe("生成模型与导演区");
-  expect(host.querySelector(".assistant-toolbar .assistant-toolbar__selection")?.textContent).toContain("助手");
+  expect(host.querySelector(".assistant-toolbar .assistant-toolbar__selection")?.textContent).toContain("Codex CLI");
   const generate = host.querySelector<HTMLButtonElement>(".assistant-toolbar__submit button")!;
   expect(generate.textContent).toBe("生成");
   expect(generate.disabled).toBe(false);
-  expect(submitImageDirectorScene).not.toHaveBeenCalled();
   await act(async () => host.querySelector<HTMLButtonElement>("button[title='刷新助手']")!.click());
   expect(listConnections).toHaveBeenCalledTimes(2);
   await act(async () => host.querySelector<HTMLButtonElement>("button[title='管理助手']")!.click());
   expect(openDialog).toHaveBeenCalledWith({ dialogId: "agent-assistant", payload: { canvasId: "dialog-test" } });
   await act(async () => generate.click());
-  expect(onClose).toHaveBeenCalledTimes(1);
+
+  // 1) Created a real scene-area node on the canvas
+  expect(record).toHaveBeenCalledTimes(1);
+  const [commands, label] = record.mock.calls[0] as unknown as [Array<{ type: string; node?: { id: string; type: string }; nodeData?: { title?: string; sceneArea?: { areaId: string } } }>, string];
+  expect(label).toBe("创建导演区");
+  const addCmd = commands.find((cmd) => cmd.type === "node.add");
+  expect(addCmd?.node?.type).toBe("scene-area");
+  const createdAreaNodeId = addCmd!.node!.id;
+  const createdAreaId = addCmd!.nodeData!.sceneArea!.areaId;
+
+  // 2) Selected the newly created scene-area node
   expect(beginSelection).toHaveBeenCalledTimes(1);
-  expect(intent.accept).toHaveBeenCalledWith("director");
+  expect(intent.accept).toHaveBeenCalledWith(createdAreaNodeId);
   expect(intent.cancel).not.toHaveBeenCalled();
-  expect(submitImageDirectorScene).toHaveBeenCalledTimes(1);
-  const firstId = submitImageDirectorScene.mock.calls[0]?.[0]?.requestId;
-  await act(async () => root.render(<ImageDirectorPanel key="new-opening" ctx={ctx as never} canvasId="dialog-test" nodeId="image" visible onClose={onClose} />));
-  expect(host.querySelector("textarea")!.disabled).toBe(false);
-  expect(host.textContent).not.toContain("核对原请求");
-  await act(async () => host.querySelector<HTMLButtonElement>(".assistant-toolbar__submit button")!.click());
-  expect(submitImageDirectorScene).toHaveBeenCalledTimes(2);
-  expect(submitImageDirectorScene.mock.calls[1]?.[0]?.requestId).not.toBe(firstId);
+
+  // 3) Launched a standard Herdr world terminal scoped to that new scene-area with source image reference
+  expect(submitNodeTerminalPromptMock).toHaveBeenCalledTimes(1);
+  expect(submitNodeTerminalPromptMock).toHaveBeenCalledWith(expect.objectContaining({
+    canvasId: "dialog-test",
+    nodeId: createdAreaNodeId,
+    mode: "world",
+    worldScope: { kind: "scene-area", areaId: createdAreaId },
+    allowSceneAreaExpansion: false,
+    toolId: "codex",
+    referenceNodeIds: ["image"],
+    prompt: IMAGE_DIRECTOR_SCENE_DEFAULT_PROMPT
+  }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  await act(async () => root.unmount());
+  vi.unstubAllGlobals();
+});
+
+it("blocks legacy non-terminal connections and prompts user to switch", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const canvas = createEmptyWoohaa3ServerCanvas("legacy-director-test");
+  canvas.document.nodes.push({ id: "image", type: "image", position: { x: 0, y: 0 } });
+  woohaa3CanvasStore.getState().applyRemoteCanvas(canvas);
+  rememberAssistantPreference("legacy-director-test", { sourceId: "legacy-adapter", connectionId: "legacy-conn-1", model: "legacy-model", reasoningEffort: "" });
+  const service = {
+    getDataScopeId: () => "legacy-director-test",
+    listConnections: async () => ({
+      ok: true,
+      value: [{
+        connectionId: "legacy-conn-1",
+        adapterId: "legacy-adapter",
+        name: "旧版助手",
+        ready: true,
+        capabilities: { tools: true, targets: ["world"], textDelivery: { imageInput: true, maxImages: 1 } },
+        models: [{ id: "legacy-model", label: "旧模型" }]
+      }]
+    })
+  };
+  const record = vi.fn();
+  const ctx = {
+    get: () => service,
+    canvasSession: { isWritable: () => true },
+    canvasNavigation: { openDialog: vi.fn() },
+    canvasEdit: { record }
+  };
+  const host = document.createElement("div"), root = createRoot(host);
+  await act(async () => root.render(<ImageDirectorPanel ctx={ctx as never} canvasId="legacy-director-test" nodeId="image" visible onClose={() => {}} />));
+  const generate = host.querySelector<HTMLButtonElement>(".assistant-toolbar__submit button")!;
+  expect(generate.disabled).toBe(true);
+  expect(host.textContent).toContain("旧版助手连接");
+  expect(record).not.toHaveBeenCalled();
+  expect(submitNodeTerminalPromptMock).not.toHaveBeenCalled();
   await act(async () => root.unmount());
   vi.unstubAllGlobals();
 });
