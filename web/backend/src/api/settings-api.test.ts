@@ -283,6 +283,31 @@ describe("settings API", () => {
     expect(goodResp.status).toBe(200);
     expect(await goodResp.json()).toEqual({ ok: true, message: "已连接 https://api.demo.example" });
     await expect(fsp.access(path.join(dir, "secrets.yml"))).rejects.toThrow();
+
+    // 已保存密钥后，前端留空再点「测试」会传空串作为插件探测锚点，必须沿用已存密钥而非清空。
+    const saved = await fetch(base, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ values: { "providers.demo.apiKey": "good-key" } })
+    });
+    expect(saved.status).toBe(200);
+
+    const retest = await fetch(`${base}/test`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ values: { "providers.demo.apiKey": "" } })
+    });
+    expect(retest.status).toBe(200);
+    expect(await retest.json()).toEqual({ ok: true, message: "已连接 https://api.demo.example" });
+
+    // 显式传 null 才表示在本次内存测试里清空密钥。
+    const clearTest = await fetch(`${base}/test`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ values: { "providers.demo.apiKey": null } })
+    });
+    expect(clearTest.status).toBe(200);
+    expect(await clearTest.json()).toEqual({ ok: false, message: "Key 验证失败" });
   });
 
 });

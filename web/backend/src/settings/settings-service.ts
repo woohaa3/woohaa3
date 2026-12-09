@@ -515,6 +515,11 @@ export async function createSettingsService(options: SettingsServiceOptions): Pr
         continue;
       }
       const layer = definition.secret ? "secrets" : "file";
+      // 密钥不回显到浏览器；未输入新值时前端会传空串作为探测锚点，语义是「沿用当前已配置密钥」
+      // 而非清空（显式清空只认 `null`）。保留在 `patch` 里仍会命中对应插件，但不进入 `parsedPatch`。
+      if (definition.secret && (value === "" || value === undefined)) {
+        continue;
+      }
       if (latest.sources[key] === "env") {
         issues.push({ key, layer, message: `由环境变量 ${definition.legacyEnv} 锁定，先移除该环境变量` });
         continue;
