@@ -28,7 +28,7 @@ import { mediaUrlFor as mediaUrlForStorageKey } from "../cordis/services/paths.j
 
 /** 上传菜单接受的文件类型（与 Media Service 白名单一致）。 */
 export const UPLOAD_ACCEPT =
-  "image/png,image/jpeg,image/webp,image/gif,image/avif,video/mp4,video/webm,audio/mpeg,audio/wav,audio/ogg,audio/mp4,text/plain,text/markdown,application/json,.glb,model/gltf-binary";
+  "image/png,image/jpeg,image/webp,image/gif,image/avif,image/svg+xml,.svg,video/mp4,video/webm,audio/mpeg,audio/wav,audio/ogg,audio/mp4,text/plain,text/markdown,application/json,.glb,model/gltf-binary";
 
 /** 浏览器文件的三要素（`File` 的结构子集，便于单测传字面量）。 */
 export type UploadFile = { name: string; type: string; size: number };

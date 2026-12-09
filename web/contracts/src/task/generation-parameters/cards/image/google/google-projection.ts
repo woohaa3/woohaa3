@@ -16,7 +16,13 @@ import {
   isAdaptiveParameterValue,
   resolutionField
 } from "../../../../parameter-schema.js";
-import type { GoogleImagePreset, GoogleThinkingLevel } from "./google-spec.js";
+import type { GoogleImagePreset, GoogleOutputFormat, GoogleThinkingLevel } from "./google-spec.js";
+
+const OUTPUT_FORMAT_LABELS: Readonly<Record<GoogleOutputFormat, string>> = {
+  png: "PNG",
+  jpeg: "JPEG",
+  svg: "SVG"
+};
 
 const THINKING_LEVEL_LABELS: Readonly<Record<GoogleThinkingLevel, string>> = {
   minimal: "极简（快速）",
@@ -31,7 +37,10 @@ export function googleFamilySchema(spec: GoogleImagePreset): {
   properties: Record<string, unknown>;
   defaults: Record<string, unknown>;
 } {
-  const defaultOutputFormat = spec.defaultOutputFormat ?? "png";
+  const formats: readonly GoogleOutputFormat[] = spec.outputFormats && spec.outputFormats.length > 0
+    ? spec.outputFormats
+    : ["png", "jpeg"];
+  const defaultOutputFormat = spec.defaultOutputFormat ?? formats[0] ?? "png";
   return {
     properties: {
       resolution: resolutionField({
@@ -46,7 +55,7 @@ export function googleFamilySchema(spec: GoogleImagePreset): {
         title: "图片比例"
       }),
       ...(spec.supportsTransparentBackground ? { background: googleBackgroundField() } : {}),
-      ...(spec.supportsOutputFormat ? { outputFormat: googleOutputFormatField(defaultOutputFormat) } : {})
+      ...(spec.supportsOutputFormat ? { outputFormat: googleOutputFormatField(defaultOutputFormat, formats) } : {})
     },
     defaults: {
       resolution: spec.defaultResolution,
@@ -75,18 +84,21 @@ export function googleBackgroundField(): Record<string, unknown> {
   });
 }
 
-/** 输出格式控件（Nano Banana 3 支持 `image/png` 与 `image/jpeg`）。 */
-export function googleOutputFormatField(fallback: "png" | "jpeg" = "png"): Record<string, unknown> {
+/** 输出格式控件（按卡片声明的 `outputFormats` 投影，如 Nano Banana 3 支持 PNG / JPEG / SVG）。 */
+export function googleOutputFormatField(
+  fallback: GoogleOutputFormat = "png",
+  formats: readonly GoogleOutputFormat[] = ["png", "jpeg"]
+): Record<string, unknown> {
   return {
     type: "string",
     title: "输出格式",
     default: fallback,
     "x-component": "Select",
     "x-pptask-presentation": { section: "advanced", semanticId: "media.output-format" },
-    enum: [
-      { value: "png", label: "PNG" },
-      { value: "jpeg", label: "JPEG" }
-    ]
+    enum: formats.map((value) => ({
+      value,
+      label: OUTPUT_FORMAT_LABELS[value]
+    }))
   };
 }
 
@@ -135,10 +147,12 @@ export function googleGatewayRequestFields(
     fields.background = background;
   }
   if (spec.supportsOutputFormat) {
-    const format = readText(input.outputFormat ?? input.output_format)?.toLowerCase();
+    const allowedFormats: readonly GoogleOutputFormat[] =
+      spec.outputFormats && spec.outputFormats.length > 0 ? spec.outputFormats : ["png", "jpeg"];
+    const format = readText(input.outputFormat ?? input.output_format)?.toLowerCase() as GoogleOutputFormat | undefined;
     if (background === "transparent") {
       fields.output_format = "png";
-    } else if (format === "png" || format === "jpeg") {
+    } else if (format !== undefined && allowedFormats.includes(format)) {
       fields.output_format = format;
     }
   }

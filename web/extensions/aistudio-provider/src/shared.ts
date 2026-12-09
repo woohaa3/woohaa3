@@ -30,7 +30,7 @@ export const AISTUDIO_PLUGIN_METADATA: ApplicationExtensionMetadata = {
   extensionId: AISTUDIO_PLUGIN_ID,
   name: "Google AI Studio Provider",
   description: "Google AI Studio（Gemini API）生图 Provider。填写 Gemini API Key 后可用 Nano Banana 3 / 2.1 / Pro 与 Gemini Flash Image 系列做文生图、多图参考编辑与原生透明背景生成。",
-  version: "1.0.0",
+  version: "1.1.0",
   managementScope: "site",
   host: "backend",
   configSchema: { schemaId: "aistudio-provider-config", schemaVersion: 1 },

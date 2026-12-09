@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readWorldCaptureImageDimensions, readWorldCaptureImageType, type FrozenImageDirectorSource } from "@woohaa3/contracts";
+import { SVG_MEDIA_TYPE, isSvgBytes, readWorldCaptureImageDimensions, readWorldCaptureImageType, type FrozenImageDirectorSource } from "@woohaa3/contracts";
 import type { CanvasMediaClient } from "../clients/media-client.js";
 import type { CanvasRoom } from "../sync/room.js";
 
@@ -19,6 +19,9 @@ export async function prepareImageDirectorSource(input: { owner: string; canvasI
   const image = await deps.media.read(storageKey, input.canvasId);
   const declaredContentType = asset.metadata?.contentType;
   const declaredType = typeof declaredContentType === "string" ? declaredContentType.split(";")[0]!.trim().toLowerCase() : undefined;
+  if (declaredType === SVG_MEDIA_TYPE || isSvgBytes(image.bytes)) {
+    throw new Error("来源图片是 SVG 矢量图，暂不支持图转 3D 导演区；请改用光栅图片或伴生 PNG 预览");
+  }
   // 以字节签名为准：生成的图片常常按默认值记成 image/png，实际字节是 JPEG/WebP。
   const mimeType = readWorldCaptureImageType(image.bytes);
   if (!mimeType) throw new Error(`来源图片不是 PNG/JPEG/WebP（记录的类型：${declaredType || "未知"}），无法读取画幅`);

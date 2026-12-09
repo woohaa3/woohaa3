@@ -56,3 +56,7 @@
     而不是"这个人不能再用了"）。
   - 单令牌部署与旧记录照旧工作：没有 refresh 令牌时会话行为退回 `1.2.0`（定时续期、401 清空会话），
     不需要迁移或重新登录。
+
+## 1.4.0
+
+- 2026-12-09 `1.4.0`（上一版 `1.3.0`）：fix(settings): preserve saved secret when testing provider connection with empty draft

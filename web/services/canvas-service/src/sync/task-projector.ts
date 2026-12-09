@@ -250,6 +250,11 @@ function buildMultiOutputCommands(
     scopeVersion: stableAuthorityVersion("workflow-group-scope", { groupId, memberNodeIds: memberIds }),
     memberNodeIds: memberIds
   };
+  const isSvgPreviewGroup =
+    !isAudio &&
+    assets.some((asset) => asset.metadata?.contentType === "image/svg+xml") &&
+    assets.some((asset) => asset.metadata?.contentType !== "image/svg+xml");
+  const groupTitle = isAudio ? "音频分轨" : isSvgPreviewGroup ? "矢量与预览" : "图层拆分";
   const edgeId = multiOutputEdgeId(record, memberType);
   if (!existing.has(groupId)) {
     commands.push({
@@ -262,7 +267,7 @@ function buildMultiOutputCommands(
         height: groupHeight,
         zIndex: baseZIndex - 1
       },
-      nodeData: { title: isAudio ? "音频分轨" : "图层拆分", workflowGroup2d: workflowGroup } as unknown as CanvasNodeData,
+      nodeData: { title: groupTitle, workflowGroup2d: workflowGroup } as unknown as CanvasNodeData,
       // 组 ← 源任务节点：表达「这一组是这次生成的产物」。source 是上游（生成节点），
       // target 是新建的组，与 canvas 的 edge 语义一致（source → target）。
       connect: { fromNodeId: record.nodeId, edgeId }

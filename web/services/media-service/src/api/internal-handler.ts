@@ -29,7 +29,7 @@ import type { MediaStorage, MediaStorageScope } from "@woohaa3/contracts";
 import { decodeCanvasScope as decodeCanvasScopeValue } from "../application/media-scope.js";
 import { MediaObjectNotFoundError, isMediaObjectNotFoundError, isStorageExposeUnavailableError } from "@woohaa3/contracts";
 import { computeGeneratedStorageKey, computeSha256Hex, normalizeMediaType } from "../application/ingest.js";
-import { extensionForMediaType, isAllowedMediaType, mediaKindForType, defaultMaxOutputBytesFor } from "@woohaa3/contracts";
+import { SVG_MEDIA_TYPE, extensionForMediaType, isAllowedMediaType, mediaKindForType, defaultMaxOutputBytesFor, validateSvgBytes } from "@woohaa3/contracts";
 import { DEFAULT_MAX_UPLOAD_BYTES } from "../application/ingest.js";
 import { classifyDownloadFailure, downloadProviderUrl } from "../application/url-import.js";
 import { hasScope, resolveServiceIdentity, type ServiceIdentityConfig } from "../security/identity.js";
@@ -341,6 +341,13 @@ async function persistImportedBytes(
   if (input.bytes.byteLength > effectiveMax) {
     sendError(res, 413, "limit-exceeded", "导入内容超过该媒体类型上限");
     return true;
+  }
+  if (contentType === SVG_MEDIA_TYPE) {
+    const svgCheck = validateSvgBytes(input.bytes, { maxBytes: effectiveMax });
+    if (!svgCheck.ok) {
+      sendError(res, 415, "unsupported", svgCheck.message);
+      return true;
+    }
   }
 
   const checksum = await computeSha256Hex(input.bytes);

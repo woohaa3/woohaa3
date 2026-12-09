@@ -9,12 +9,14 @@
  */
 import type { MediaLocator, MediaMetadata, MediaStorage, MediaStorageScope } from "@woohaa3/contracts";
 import {
+  SVG_MEDIA_TYPE,
   defaultMaxOutputBytesFor,
   extensionForMediaType,
   isAllowedMediaType,
   isMediaObjectNotFoundError,
   isStorageExposeUnavailableError,
-  mediaKindForType
+  mediaKindForType,
+  validateSvgBytes
 } from "@woohaa3/contracts";
 import {
   computeGeneratedStorageKey,
@@ -32,6 +34,7 @@ export const GENERATED_IMPORT_MEDIA_TYPES = [
   "image/webp",
   "image/gif",
   "image/avif",
+  "image/svg+xml",
   "video/mp4",
   "video/webm",
   "audio/mpeg",
@@ -162,8 +165,15 @@ export function createMediaApplicationService(
       throw new MediaApplicationError("unsupported", "只接受受控的图片、视频、音频或动作输出");
     }
     const kindLimit = defaultMaxOutputBytesFor(contentType);
-    if (input.bytes.byteLength > Math.min(requestedMax, kindLimit)) {
+    const effectiveMax = Math.min(requestedMax, kindLimit);
+    if (input.bytes.byteLength > effectiveMax) {
       throw new MediaApplicationError("limit-exceeded", "导入内容超过该媒体类型上限");
+    }
+    if (contentType === SVG_MEDIA_TYPE) {
+      const svgCheck = validateSvgBytes(input.bytes, { maxBytes: effectiveMax });
+      if (!svgCheck.ok) {
+        throw new MediaApplicationError("unsupported", svgCheck.message);
+      }
     }
     const checksum = await computeSha256Hex(input.bytes);
     const storageKey = computeGeneratedStorageKey(checksum, extensionForMediaType(contentType));

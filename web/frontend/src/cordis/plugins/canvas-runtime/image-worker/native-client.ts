@@ -1,5 +1,7 @@
 /** Authorised compressed registration. Native code never resolves WebView URLs or cookies. */
+import { isSvgBytes } from '@woohaa3/contracts';
 import type { NativeImagePort } from './native-port.js';
+import { rasterizeSvgBytes } from '../svg-rasterizer.js';
 import type { PreparedImageResource } from '@woohaa3/contracts';
 import { ImageLoadError } from '../image-load.js';
 import { IMAGE_INPUT_LIMIT } from './protocol.js';
@@ -84,8 +86,11 @@ export function createNativeImagePort(request: (path: string, body?: Uint8Array)
   }
   async function prepareBytesImpl(bytes: Uint8Array, edge: number, signal?: AbortSignal): Promise<PreparedImageResource> {
     if(disposed || signal?.aborted) throw new Error('image-cancelled');
+    const sourceBytes = isSvgBytes(bytes)
+      ? (await rasterizeSvgBytes(bytes, edge, { encoded: true, signal })).png!
+      : bytes;
     const deadline=performance.now()+60000;
-    const handle=await registerHandle(bytes,edge,deadline,signal);
+    const handle=await registerHandle(sourceBytes,edge,deadline,signal);
     handles.add(handle);
     try {
       for(;;) {

@@ -14,6 +14,7 @@
  */
 import type { Context } from "@deepseek-ai/cordis";
 import type { Plugin } from "@deepseek-ai/cordis";
+import { SVG_MEDIA_TYPE, normalizeMediaType, type ServerCanvas } from "@woohaa3/contracts";
 import { woohaa3CanvasStore, workingCanvasOf } from "../../services/canvas-state/index.js";
 import { definePlugin } from "../../plugin.js";
 import { resolveImageFocusTarget } from "../../focus/image-focus-target.js";
@@ -79,18 +80,57 @@ export function imageViewerExtension(): Plugin.Function<void> {
         void current.start();
       };
 
-      /** 其他扩展是否已贡献 kind=image 工作区（有则本插件让位）。 */
-      const otherImageWorkspace = (): boolean =>
+      /** 其他扩展贡献的 kind=image 工作区。 */
+      const otherImageWorkspaces = () =>
         ctx.slots.list("canvas.focus-workspace")
-          .some((entry) => entry.kind === "image" && entry.id !== IMAGE_VIEWER_WORKSPACE_ID);
+          .filter((entry) => entry.kind === "image" && entry.id !== IMAGE_VIEWER_WORKSPACE_ID);
 
-      const registerWorkspace = (): void => {
-        if (removeWorkspace) return;
+      /** 是否有不带 matchesFocus 的全量图片编辑器接管（有则本插件完全让位）。 */
+      const occupiedUnconditionally = (): boolean =>
+        otherImageWorkspaces().some((entry) => typeof entry.matchesFocus !== "function");
+
+      /** 是否有按节点筛选的图片编辑器（如 PhotoCraft 排除 SVG 时，本插件仅承接 SVG 只读查看）。 */
+      const occupiedSelectively = (): boolean =>
+        otherImageWorkspaces().length > 0 && !occupiedUnconditionally();
+
+      /** 是否是 SVG 图片节点（PhotoCraft 等位图编辑器不接管 SVG 时，由默认只读查看器承接）。 */
+      const isSvgNode = (canvas: ServerCanvas | null | undefined, nodeId: string | undefined): boolean => {
+        if (!canvas || !nodeId) return false;
+        const data = canvas.nodeData[nodeId] as { outputAssetId?: unknown } | undefined;
+        const outputId = typeof data?.outputAssetId === "string" ? data.outputAssetId : "";
+        if (!outputId) return false;
+        const asset = canvas.assets.find((candidate) => candidate.id === outputId);
+        const rawType = asset?.metadata?.contentType;
+        const fallbackType = (asset as { contentType?: unknown } | undefined)?.contentType;
+        const contentType = normalizeMediaType(
+          typeof rawType === "string" ? rawType : typeof fallbackType === "string" ? fallbackType : undefined
+        );
+        return contentType === SVG_MEDIA_TYPE;
+      };
+
+      const ownsNode = (nodeId: string): boolean => {
+        if (occupiedUnconditionally()) return false;
+        if (occupiedSelectively()) return isSvgNode(getCanvas(), nodeId);
+        return true;
+      };
+
+      let registeredMode: "all" | "svg-only" | null = null;
+      const registerWorkspace = (mode: "all" | "svg-only"): void => {
+        if (removeWorkspace && registeredMode === mode) return;
+        if (removeWorkspace) {
+          removeWorkspace();
+          removeWorkspace = null;
+          exit();
+        }
+        registeredMode = mode;
         removeWorkspace = ctx.slots.register("canvas.focus-workspace", {
           id: IMAGE_VIEWER_WORKSPACE_ID,
           owner: IMAGE_VIEWER_PLUGIN_ID,
           kind: "image",
           exclusive: true,
+          ...(mode === "svg-only"
+            ? { matchesFocus: ({ canvas, focus }) => isSvgNode(canvas ?? getCanvas(), focus?.nodeId) }
+            : {}),
           // 不在这里声明静态 `layout`：公共宿主的 `useFocusLayoutSource` 会在工作区
           // 的 `useFocusLayout` 之后提交，静态配置会把工作区上报的 player/panel 覆盖掉
           // （症状：底部控制条高度变 0、内容溢出到屏幕底边）。video/model editor 同样只经
@@ -101,21 +141,21 @@ export function imageViewerExtension(): Plugin.Function<void> {
         });
       };
 
-      /** 按「是否有其他图片工作区」动态注册/注销，避免同一 kind 出现多个 owner。 */
+      /** 按「是否有其他图片工作区」动态切换全量 / 仅 SVG / 让位，避免同一节点出现多个 owner。 */
       const syncWorkspace = (): void => {
         if (syncing) return;
         syncing = true;
         try {
-          const occupied = otherImageWorkspace();
-          if (occupied) {
-            if (!removeWorkspace) return;
-            removeWorkspace();
-            removeWorkspace = null;
-            // 编辑器接管后本会话不再是活动呈现；导航层按新的 owner 重新解析。
-            exit();
+          if (occupiedUnconditionally()) {
+            if (removeWorkspace) {
+              removeWorkspace();
+              removeWorkspace = null;
+              registeredMode = null;
+              exit();
+            }
             return;
           }
-          registerWorkspace();
+          registerWorkspace(occupiedSelectively() ? "svg-only" : "all");
         } finally {
           syncing = false;
         }
@@ -125,7 +165,11 @@ export function imageViewerExtension(): Plugin.Function<void> {
       const reconcileFocus = (): void => {
         const mode = ctx.canvasNavigation.getSnapshot().mode;
         if (mode.type !== "node-focus" || mode.kind !== "image") { exit(); return; }
-        if (!otherImageWorkspace() && session?.nodeId !== mode.nodeId) enter(mode.nodeId);
+        if (ownsNode(mode.nodeId)) {
+          if (session?.nodeId !== mode.nodeId) enter(mode.nodeId);
+        } else {
+          exit();
+        }
       };
       const unsubscribeNav = ctx.canvasNavigation.subscribe(reconcileFocus);
 
@@ -140,7 +184,7 @@ export function imageViewerExtension(): Plugin.Function<void> {
           scope
           && mode.type === "node-focus"
           && mode.kind === "image"
-          && !otherImageWorkspace()
+          && ownsNode(mode.nodeId)
           && (!session || sessionScope !== scope)
         ) enter(mode.nodeId);
       };

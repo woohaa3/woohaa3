@@ -50,7 +50,7 @@ describe("Google AI Studio 目录与参数面板", () => {
       outputFormat: "png"
     });
     expect((properties.outputFormat as { enum: Array<{ value: string }> }).enum.map((e) => e.value))
-      .toEqual(["png", "jpeg"]);
+      .toEqual(["png", "jpeg", "svg"]);
     expect((properties.thinkingLevel as { enum: Array<{ value: string }> }).enum.map((e) => e.value))
       .toEqual(["minimal", "medium", "high"]);
     expect(description.defaultInput).toMatchObject({
@@ -113,6 +113,52 @@ describe("Google AI Studio 目录与参数面板", () => {
         thinking_level: "high"
       }
     });
+  });
+
+  it("buildAiStudioInteractionBody：选择 svg 时走 generation_config.image_config.task = svg_layering", () => {
+    const nb3 = findAiStudioModel("gemini-nano-banana-3")!;
+    const body = buildAiStudioInteractionBody(nb3, {
+      prompt: "Minimalist jazz festival poster",
+      aspectRatio: "3:4",
+      resolution: "2K",
+      background: "auto",
+      outputFormat: "svg",
+      thinkingLevel: "medium"
+    });
+    expect(body).toEqual({
+      model: "gemini-nano-banana-3",
+      store: false,
+      input: [{ type: "text", text: "Minimalist jazz festival poster" }],
+      response_format: {
+        type: "image",
+        aspect_ratio: "3:4",
+        image_size: "2K"
+      },
+      generation_config: {
+        image_config: { task: "svg_layering" },
+        thinking_level: "medium"
+      }
+    });
+  });
+
+  it("readAiStudioImages：同时返回伴生 PNG 与 SVG 时两者均保留，且 SVG 排在主序 index 0", () => {
+    const svgB64 = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"/>').toString("base64");
+    const pngB64 = Buffer.from("png-preview").toString("base64");
+    const results = readAiStudioImages({
+      steps: [
+        {
+          type: "model_output",
+          content: [
+            { type: "image", mime_type: "image/png", data: pngB64 },
+            { type: "image", mime_type: "image/svg+xml", data: svgB64 }
+          ]
+        }
+      ]
+    });
+    expect(results).toEqual([
+      { b64_json: svgB64, mimeType: "image/svg+xml" },
+      { b64_json: pngB64, mimeType: "image/png" }
+    ]);
   });
 
   it("readAiStudioImages 支持 Interactions steps、outputs 与 generateContent 兼容结构", () => {

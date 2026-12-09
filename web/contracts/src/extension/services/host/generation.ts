@@ -310,6 +310,8 @@ export type GenerationStableMediaResult = {
     motion?: import("../../../task/history/types.js").SomaMotionMetadata;
     // 海报的主键同样可能是 locator（主体命名空间没有画布逻辑键）。
     poster?: { storageKey?: string; locator?: MediaLocator; contentType: string; size: number; checksum?: string };
+    // 伴生/额外媒体产物（例如分层 SVG 输出附带的合成 PNG 预览）；主产物仍在顶层。
+    extraOutputs?: Array<{ storageKey?: string; locator?: MediaLocator; contentType: string; size: number; checksum?: string }>;
   };
 };
 
@@ -339,6 +341,19 @@ export function isGenerationStableMediaResult(value: unknown): value is Generati
     if (typeof poster.contentType !== "string" || poster.contentType === "") return false;
     if (typeof poster.size !== "number" || !Number.isFinite(poster.size) || poster.size < 0) return false;
     if (poster.checksum !== undefined && typeof poster.checksum !== "string") return false;
+  }
+  if (entry.extraOutputs !== undefined) {
+    if (!Array.isArray(entry.extraOutputs)) return false;
+    for (const rawExtra of entry.extraOutputs) {
+      if (typeof rawExtra !== "object" || rawExtra === null || Array.isArray(rawExtra)) return false;
+      const extra = rawExtra as Record<string, unknown>;
+      const extraHasLocator = typeof extra.locator === "string" && isMediaLocator(extra.locator);
+      const extraHasKey = typeof extra.storageKey === "string" && extra.storageKey !== "" && isValidStorageKey(extra.storageKey);
+      if (!extraHasLocator && !extraHasKey) return false;
+      if (typeof extra.contentType !== "string" || extra.contentType === "") return false;
+      if (typeof extra.size !== "number" || !Number.isFinite(extra.size) || extra.size < 0) return false;
+      if (extra.checksum !== undefined && typeof extra.checksum !== "string") return false;
+    }
   }
   return true;
 }

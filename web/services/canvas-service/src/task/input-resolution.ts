@@ -7,6 +7,7 @@
  * 只输出稳定引用（assetId/role/storageKey/mediaType），绝不输出 bytes、浏览器 URL 或签名 URL。
  */
 import {
+  SVG_MEDIA_TYPE,
   alignRoleToDeclaredSlot,
   ensureWoohaa3CanvasInputMappingSlotId,
   inferWoohaa3CanvasInputRole,
@@ -49,6 +50,7 @@ const EXTENSION_MEDIA_TYPES: Record<string, string> = {
   webp: "image/webp",
   gif: "image/gif",
   avif: "image/avif",
+  svg: "image/svg+xml",
   mp4: "video/mp4",
   mov: "video/quicktime",
   webm: "video/webm",
@@ -239,6 +241,9 @@ function validateReferenceAsset(
   const storageKey = readStorageKey(asset);
   if (!storageKey) return `参考资产「${label}」缺少稳定 storageKey`;
   const mediaType = readMediaType(asset, storageKey);
+  if (mediaType === SVG_MEDIA_TYPE) {
+    return `参考资产「${label}」是 SVG 矢量图，暂不支持作为参考图输入；请改用光栅图片或伴生 PNG 预览`;
+  }
   const binding = bindings.find(
     (entry) => entry.roles.includes(role) && entry.mediaKinds.includes(mediaKind)
   );

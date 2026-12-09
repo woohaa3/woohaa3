@@ -10,6 +10,7 @@
  * - 直接文字 source 明确 mention 的 ready 媒体作为 carried inputs 追加（一层，按 asset ID 去重）。
  */
 import {
+  SVG_MEDIA_TYPE,
   alignRoleToDeclaredSlot,
   collectWoohaa3CanvasMentions,
   decodeWorldCamera,
@@ -37,6 +38,7 @@ const EXTENSION_MEDIA_TYPES: Record<string, string> = {
   webp: "image/webp",
   gif: "image/gif",
   avif: "image/avif",
+  svg: "image/svg+xml",
   mp4: "video/mp4",
   mov: "video/quicktime",
   webm: "video/webm",
@@ -266,6 +268,9 @@ export function mergeInputs(direct: readonly CanvasTaskInput[], carried: readonl
 function validateMergedInputs(inputs: readonly CanvasTaskInput[], bindings: CanvasTaskInputBinding[]): string | null {
   const counts = new Map<string, number>();
   for (const input of inputs) {
+    if (input.mediaType === SVG_MEDIA_TYPE) {
+      return "暂不支持将 SVG 矢量图作为参考图输入；请改用光栅图片或伴生 PNG 预览";
+    }
     const mediaKind = input.mediaKind ?? mediaKindFromType(input.mediaType);
     const binding = bindings.find(
       (entry) =>

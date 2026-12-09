@@ -235,6 +235,22 @@ export async function materializeStableMediaResult(
           })
         : adoptStableObject(options, key, expected, scope);
     const metadata = await adopt(media.storageKey, media.locator, media);
+    const adoptedExtras: MediaMetadata[] = [];
+    if (Array.isArray(media.extraOutputs) && media.extraOutputs.length > 0) {
+      for (const extra of media.extraOutputs) {
+        adoptedExtras.push(await adopt(extra.storageKey ?? "", extra.locator, extra));
+      }
+    }
+    const outputs: TaskResultOutput[] | undefined =
+      adoptedExtras.length > 0
+        ? [metadata, ...adoptedExtras].map((entry, index) => ({
+            index,
+            storageKey: entry.storageKey,
+            contentType: entry.contentType,
+            size: entry.size,
+            checksum: entry.checksum
+          }))
+        : undefined;
     const poster = media.poster ? await adopt(media.poster.storageKey ?? "", media.poster.locator, media.poster) : undefined;
     const durationSeconds = media.durationSeconds ?? readDurationFromRecord(record);
     options.logger?.({ event: "media-output-adopted", taskKey: record.id, via: media.locator ? "locator" : "storage-key" });
@@ -244,7 +260,14 @@ export async function materializeStableMediaResult(
       association,
       resultFromMedia(
         { ...metadata, mediaKind: metadata.mediaKind },
-        { mediaKind: modelType, ...(media.motion ? { motion: media.motion, fps: media.motion.fps } : {}), ...(media.fps !== undefined ? { fps: media.fps } : {}), ...(poster ? { poster } : {}), ...(durationSeconds !== undefined ? { durationSeconds } : {}) }
+        {
+          mediaKind: modelType,
+          ...(media.motion ? { motion: media.motion, fps: media.motion.fps } : {}),
+          ...(media.fps !== undefined ? { fps: media.fps } : {}),
+          ...(poster ? { poster } : {}),
+          ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+          ...(outputs ? { outputs } : {})
+        }
       ),
       "succeeded"
     );

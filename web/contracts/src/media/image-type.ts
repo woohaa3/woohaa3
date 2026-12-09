@@ -5,7 +5,9 @@
  * 其余情况会退回 `image/png` 默认值。字节是唯一权威事实，落库前与读取前都应以这里的结果为准。
  */
 
-export type ImageMediaType = "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "image/avif";
+import { isSvgBytes } from "./svg.js";
+
+export type ImageMediaType = "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "image/avif" | "image/svg+xml";
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
 
@@ -17,6 +19,7 @@ export function readImageMediaType(bytes: Uint8Array): ImageMediaType | null {
   if (bytes.length >= 6 && (ascii(bytes, 0, 6) === "GIF87a" || ascii(bytes, 0, 6) === "GIF89a")) return "image/gif";
   // ISO-BMFF：`ftyp` 之后的 brand 决定 avif。
   if (bytes.length >= 12 && ascii(bytes, 4, 4) === "ftyp" && (ascii(bytes, 8, 4) === "avif" || ascii(bytes, 8, 4) === "avis")) return "image/avif";
+  if (isSvgBytes(bytes)) return "image/svg+xml";
   return null;
 }
 

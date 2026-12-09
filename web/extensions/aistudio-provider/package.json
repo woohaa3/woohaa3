@@ -1,6 +1,6 @@
 {
   "name": "@woohaa3/extension-aistudio-provider",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Google AI Studio（Gemini API）生图 Provider：Nano Banana 3 / 2.1 / Pro 与 Gemini Flash Image 系列，支持文生图、多图参考编辑与原生透明背景。",

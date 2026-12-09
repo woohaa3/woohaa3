@@ -121,7 +121,8 @@ export function createAiStudioRegistration(input: AiStudioRegistrationInput): Ge
       ? {
           uploadReference: async ({ bytes, contentType, reference }) => {
             if (reference.mediaKind && reference.mediaKind !== "image") return undefined;
-            if (!contentType.toLowerCase().startsWith("image/")) return undefined;
+            const normalizedType = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+            if (!normalizedType.startsWith("image/") || normalizedType === "image/svg+xml") return undefined;
             const uploaded = await uploadAiStudioReference({
               origin: baseUrl,
               apiKey,

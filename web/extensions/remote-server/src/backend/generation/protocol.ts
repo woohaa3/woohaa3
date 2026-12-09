@@ -537,6 +537,7 @@ export type DecodedTaskMedia = {
     durationSeconds?: number;
     motion?: SomaMotionMetadata;
     poster?: { storageKey?: string; locator?: string; contentType: string; size: number; checksum?: string };
+    extraOutputs?: Array<{ storageKey?: string; locator?: string; contentType: string; size: number; checksum?: string }>;
   };
 };
 
@@ -595,6 +596,32 @@ function decodeMedia(value: unknown): DecodedTaskMedia | null {
       };
     }
   }
+  const rawExtras = record.extraOutputs ?? record.extra_outputs;
+  let extraOutputs: NonNullable<DecodedTaskMedia["media"]["extraOutputs"]> | undefined;
+  if (Array.isArray(rawExtras) && rawExtras.length > 0) {
+    const parsedExtras: NonNullable<DecodedTaskMedia["media"]["extraOutputs"]> = [];
+    for (const rawExtra of rawExtras) {
+      const extraRecord = asRecord(rawExtra);
+      if (extraRecord === null) continue;
+      const extraKey = readStringField(extraRecord, "storageKey", "storage_key");
+      const extraLocator = readStringField(extraRecord, "mediaLocator", "media_locator");
+      const extraType = readStringField(extraRecord, "contentType", "content_type");
+      const extraSize = readIntField(extraRecord, "size");
+      const extraHasKey = extraKey !== null && isValidStorageKey(extraKey);
+      const extraHasLocator = extraLocator !== null && isMediaLocator(extraLocator);
+      if (extraType !== null && extraSize !== null && extraSize >= 0 && (extraHasKey || extraHasLocator)) {
+        const extraChecksum = readStringField(extraRecord, "checksum");
+        parsedExtras.push({
+          ...(extraHasKey ? { storageKey: extraKey as string } : {}),
+          ...(extraHasLocator ? { locator: extraLocator as string } : {}),
+          contentType: extraType,
+          size: extraSize,
+          ...(extraChecksum !== null ? { checksum: extraChecksum } : {})
+        });
+      }
+    }
+    if (parsedExtras.length > 0) extraOutputs = parsedExtras;
+  }
   const rawMotion = readRecordField(record, 'motion');
   let motion: DecodedTaskMedia['media']['motion'];
   if (rawMotion) {
@@ -613,7 +640,8 @@ function decodeMedia(value: unknown): DecodedTaskMedia | null {
       ...(motion ? {motion} : {}),
       ...(readStringField(record, "checksum") !== null ? { checksum: readStringField(record, "checksum") as string } : {}),
       ...(durationSeconds !== null && durationSeconds >= 0 ? { durationSeconds } : {}),
-      ...(poster !== undefined ? { poster } : {})
+      ...(poster !== undefined ? { poster } : {}),
+      ...(extraOutputs !== undefined ? { extraOutputs } : {})
     }
   };
 }

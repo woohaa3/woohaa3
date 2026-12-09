@@ -116,12 +116,21 @@ export function buildAiStudioInteractionBody(
   }
 
   const background = model.supportsTransparentBackground ? readText(raw.background)?.toLowerCase() : undefined;
-  if (background === "auto" || background === "transparent" || background === "opaque") {
+  const allowedFormats = model.outputFormats && model.outputFormats.length > 0 ? model.outputFormats : ["png", "jpeg"];
+  const format = model.supportsOutputFormat ? readText(raw.outputFormat ?? raw.output_format)?.toLowerCase() : undefined;
+  const wantsSvg =
+    model.supportsOutputFormat &&
+    background !== "transparent" &&
+    format === "svg" &&
+    allowedFormats.includes("svg");
+
+  if (!wantsSvg && (background === "auto" || background === "transparent" || background === "opaque")) {
+    responseFormat.background = background;
+  } else if (wantsSvg && background === "opaque") {
     responseFormat.background = background;
   }
 
-  if (model.supportsOutputFormat) {
-    const format = readText(raw.outputFormat ?? raw.output_format)?.toLowerCase();
+  if (model.supportsOutputFormat && !wantsSvg) {
     // 官方限制：transparent 配 image/jpeg 会返回 400 INVALID_ARGUMENT，这里兜底强制 image/png。
     if (background === "transparent") {
       responseFormat.mime_type = "image/png";
@@ -139,11 +148,18 @@ export function buildAiStudioInteractionBody(
     response_format: responseFormat
   };
 
+  const generationConfig: Record<string, unknown> = {};
+  if (wantsSvg) {
+    generationConfig.image_config = { task: "svg_layering" };
+  }
   if (model.thinkingLevels && model.thinkingLevels.length > 0) {
     const requested = readText(raw.thinkingLevel ?? raw.thinking_level)?.toLowerCase() as GoogleThinkingLevel | undefined;
     if (requested !== undefined && model.thinkingLevels.includes(requested)) {
-      body.generation_config = { thinking_level: requested };
+      generationConfig.thinking_level = requested;
     }
+  }
+  if (Object.keys(generationConfig).length > 0) {
+    body.generation_config = generationConfig;
   }
 
   return body;
@@ -216,7 +232,19 @@ export function readAiStudioImages(payload: unknown): AiStudioImageOutput[] {
     }
   }
 
+  // 当同一响应同时返回 SVG 原件与伴生光栅预览（如 Nano Banana 3 svg_layering）时，
+  // 两者全部保留，并将 image/svg+xml 固定排在主序 index 0、伴生光栅预览排在其后。
+  if (images.length > 1 && images.some((item) => isSvgMimeType(item.mimeType))) {
+    const svgs = images.filter((item) => isSvgMimeType(item.mimeType));
+    const others = images.filter((item) => !isSvgMimeType(item.mimeType));
+    return [...svgs, ...others];
+  }
+
   return images;
+}
+
+function isSvgMimeType(mimeType: string | undefined): boolean {
+  return typeof mimeType === "string" && mimeType.split(";")[0]?.trim().toLowerCase() === "image/svg+xml";
 }
 
 /**

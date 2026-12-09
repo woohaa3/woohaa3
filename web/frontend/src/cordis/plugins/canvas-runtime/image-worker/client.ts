@@ -1,8 +1,10 @@
 import { nativeImagePort, retainImagePixels, releaseImagePixels } from "./native-port.js";
 import {
   IMAGE_DECODE_RESERVATION_BYTES,
-  IMAGE_FETCH_RESERVATION_BYTES
+  IMAGE_FETCH_RESERVATION_BYTES,
+  isSvgBytes
 } from "@woohaa3/contracts";
+import { rasterizeSvgBytes } from "../svg-rasterizer.js";
 import type { CanvasResourceCoordinator, ResidencyPurpose } from "../residency/index.js";
 import { ImageLoadError } from '../image-load.js';
 import { adaptiveImageDecodeMaxInstances } from '../residency/policy.js';
@@ -299,7 +301,11 @@ async function pipeline<T>(key: string, url: string, edge: number, purpose: Resi
 
 export function decodeImageInWorker(url: string, maxEdge = 1024, signal?: AbortSignal, encoded = false): Promise<ImageResult> {
   const key = `decode:${url}#${maxEdge}#${encoded ? 'png' : 'rgba'}#${++jobSequence}`;
-  return pipeline(key, url, maxEdge, "interactive", false, signal, (bytes, decodeSignal) => workerDecode(url, maxEdge, decodeSignal, encoded, bytes));
+  return pipeline(key, url, maxEdge, "interactive", false, signal, (bytes, decodeSignal) => {
+    const view = new Uint8Array(bytes);
+    if (isSvgBytes(view)) return rasterizeSvgBytes(view, maxEdge, { encoded, signal: decodeSignal });
+    return workerDecode(url, maxEdge, decodeSignal, encoded, bytes);
+  });
 }
 
 /** Encoded DOM preview: browser display decoding needs no application Canvas readback. */
@@ -340,9 +346,19 @@ async function sharedPrepare(url:string, edge:number, signal:AbortSignal|undefin
     // our native client always registers, so the page owns the read quota.
     entry.promise=(!native || registerBytes
       ? pipeline(admissionKey,url,edge,purpose,fetched,controller.signal,
-          (bytes,decodeSignal)=>registerBytes
-            ? registerBytes(new Uint8Array(bytes),edge,decodeSignal)
-            : workerDecode(url,edge,decodeSignal,false,bytes))
+          async (bytes,decodeSignal)=>{
+            const view = new Uint8Array(bytes);
+            if (isSvgBytes(view)) {
+              if (registerBytes) {
+                const rasterized = await rasterizeSvgBytes(view, edge, { encoded: true, signal: decodeSignal });
+                return registerBytes(rasterized.png!, edge, decodeSignal);
+              }
+              return rasterizeSvgBytes(view, edge, { signal: decodeSignal });
+            }
+            return registerBytes
+              ? registerBytes(view,edge,decodeSignal)
+              : workerDecode(url,edge,decodeSignal,false,bytes);
+          })
       : admitted("image",admissionKey,decodeReservation(edge),purpose,
           prepareSignal=>native.prepare(url,edge,prepareSignal),controller.signal)
     ).then(result=> {
@@ -379,6 +395,9 @@ export function readImageRegion(url:string, region:NonNullable<ImageJob['region'
   if(![region.x,region.y,region.width,region.height].every(Number.isInteger) || region.x<0 || region.y<0 || region.width<1 || region.height<1 || region.width>512 || region.height>512)
     return Promise.reject(new Error('pixel-region-limit'));
   const key = `region:${url}#${++jobSequence}`;
-  return pipeline(key, url, 2048, "interactive", false, signal,
-    (bytes, decodeSignal) => workerDecode(url, 2048, decodeSignal, false, bytes, region));
+  return pipeline(key, url, 2048, "interactive", false, signal, (bytes, decodeSignal) => {
+    const view = new Uint8Array(bytes);
+    if (isSvgBytes(view)) return rasterizeSvgBytes(view, 2048, { region, signal: decodeSignal });
+    return workerDecode(url, 2048, decodeSignal, false, bytes, region);
+  });
 }

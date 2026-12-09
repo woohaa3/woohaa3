@@ -44,7 +44,7 @@ export const GOOGLE_EXTENDED_ASPECT_RATIOS = [
 /** Interactions API `generation_config.thinking_level` 允许的档位。 */
 export type GoogleThinkingLevel = "minimal" | "medium" | "high";
 
-export type GoogleOutputFormat = "png" | "jpeg";
+export type GoogleOutputFormat = "png" | "jpeg" | "svg";
 
 /**
  * 卡片投影出来的 Google 生图模型能力真相。
@@ -62,8 +62,10 @@ export type GoogleImagePreset = {
   defaultResolution: string;
   /** 是否支持原生透明背景（`response_format.background`: `auto` / `transparent` / `opaque`）。 */
   supportsTransparentBackground: boolean;
-  /** 是否支持输出格式选择（`response_format.mime_type`: `image/png` / `image/jpeg`）。 */
+  /** 是否支持输出格式选择（`png` / `jpeg` / 可选 `svg`）。 */
   supportsOutputFormat: boolean;
+  /** 允许的输出格式集合（缺省且 `supportsOutputFormat: true` 时为 `["png", "jpeg"]`）。 */
+  outputFormats?: readonly GoogleOutputFormat[];
   defaultOutputFormat?: GoogleOutputFormat;
   /** 支持的思考档位；未声明表示该模型不支持配置 `thinking_level`。 */
   thinkingLevels?: readonly GoogleThinkingLevel[];

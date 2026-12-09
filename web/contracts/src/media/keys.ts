@@ -31,6 +31,7 @@ export const ALLOWED_MEDIA_TYPES = [
   "image/webp",
   "image/gif",
   "image/avif",
+  "image/svg+xml",
   "video/mp4",
   "video/webm",
   "audio/mpeg",
@@ -75,6 +76,8 @@ export function extensionForMediaType(contentType: string): string {
       return "gif";
     case "image/avif":
       return "avif";
+    case "image/svg+xml":
+      return "svg";
     case "video/mp4":
       return "mp4";
     case "video/webm":

@@ -10,6 +10,8 @@ describe("image media type sniffing", () => {
     expect(readImageMediaType(ascii("RIFF\0\0\0\0WEBPVP8X"))).toBe("image/webp");
     expect(readImageMediaType(ascii("GIF89a......"))).toBe("image/gif");
     expect(readImageMediaType(ascii("\0\0\0\0ftypavif...."))).toBe("image/avif");
+    expect(readImageMediaType(ascii('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"></svg>'))).toBe("image/svg+xml");
+    expect(readImageMediaType(ascii('<svg viewBox="0 0 10 10"/>'))).toBe("image/svg+xml");
   });
 
   it("returns null instead of guessing for unknown or short input", () => {

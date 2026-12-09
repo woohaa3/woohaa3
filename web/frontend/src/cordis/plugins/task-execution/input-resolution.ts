@@ -16,7 +16,7 @@
  *
  * 每次渲染都从当前画布重算（不缓存旧快照）。
  */
-import { decodeWorldCamera, worldCameraShotContext, alignRoleToDeclaredSlot, ensureWoohaa3CanvasInputMappingSlotId,
+import { SVG_MEDIA_TYPE, decodeWorldCamera, worldCameraShotContext, alignRoleToDeclaredSlot, ensureWoohaa3CanvasInputMappingSlotId,
   inferWoohaa3CanvasInputRole,
   missingRequiredSlots,
   sortWoohaa3CanvasInputMappings,
@@ -62,6 +62,7 @@ const EXTENSION_MEDIA_TYPES: Record<string, string> = {
   webp: "image/webp",
   gif: "image/gif",
   avif: "image/avif",
+  svg: "image/svg+xml",
   mp4: "video/mp4",
   webm: "video/webm",
   mp3: "audio/mpeg",
@@ -255,6 +256,9 @@ function validateReferenceAsset(
   const storageKey = readStorageKey(asset);
   if (!storageKey) return `参考资产「${label}」缺少稳定 storageKey`;
   const mediaType = readMediaType(asset, storageKey);
+  if (mediaType === SVG_MEDIA_TYPE) {
+    return `参考资产「${label}」是 SVG 矢量图，暂不支持作为参考图输入；请改用光栅图片或伴生 PNG 预览`;
+  }
   const binding = bindings.find(
     (entry) => entry.roles.includes(role) && entry.mediaKinds.includes(mediaKind)
   );

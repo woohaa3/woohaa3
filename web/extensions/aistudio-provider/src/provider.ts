@@ -123,11 +123,18 @@ async function resolveReferenceBlock(
 ): Promise<AiStudioImageInputBlock> {
   const dataMatch = /^data:(image\/[^;,]+);base64,(.+)$/i.exec(ref);
   if (dataMatch) {
-    return { type: "image", mime_type: dataMatch[1]!.toLowerCase(), data: dataMatch[2]! };
+    const mime = dataMatch[1]!.toLowerCase();
+    if (mime === "image/svg+xml") {
+      throw new Error("Google AI Studio 暂不支持将 SVG 矢量图作为参考图输入；请改用光栅图片或伴生 PNG 预览");
+    }
+    return { type: "image", mime_type: mime, data: dataMatch[2]! };
   }
 
   if (isAiStudioFileUri(ref, origin)) {
     const mime = lookupUploadedMimeType?.(ref);
+    if (mime?.toLowerCase() === "image/svg+xml") {
+      throw new Error("Google AI Studio 暂不支持将 SVG 矢量图作为参考图输入；请改用光栅图片或伴生 PNG 预览");
+    }
     return mime ? { type: "image", uri: ref, mime_type: mime } : { type: "image", uri: ref };
   }
 
@@ -137,6 +144,9 @@ async function resolveReferenceBlock(
     throw new Error(`下载参考图失败（HTTP ${response.status}）`);
   }
   const contentType = (response.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (contentType === "image/svg+xml") {
+    throw new Error("Google AI Studio 暂不支持将 SVG 矢量图作为参考图输入；请改用光栅图片或伴生 PNG 预览");
+  }
   const mimeType = contentType.startsWith("image/") ? contentType : "image/png";
   const bytes = new Uint8Array(await response.arrayBuffer());
   return { type: "image", mime_type: mimeType, data: Buffer.from(bytes).toString("base64") };

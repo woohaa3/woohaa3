@@ -9,10 +9,12 @@
  */
 import { ALLOWED_MEDIA_TYPES,
   DEFAULT_MAX_UPLOAD_BYTES,
+  SVG_MEDIA_TYPE,
   computeGeneratedStorageKey,
   computeStorageKey,
   isAllowedMediaType,
-  normalizeMediaType } from "@woohaa3/contracts";
+  normalizeMediaType,
+  validateSvgBytes } from "@woohaa3/contracts";
 import type { MediaStorage, MediaStorageScope } from "@woohaa3/contracts";
 import type { MediaFormatRegistry } from "@woohaa3/contracts";
 
@@ -132,6 +134,11 @@ export async function ingestMediaObject(options: IngestMediaOptions): Promise<Me
     }
   } else if (!isAllowedMediaType(contentType, allowed)) {
     throw new MediaIngestError("unsupported-media-type", `不支持的媒体类型：${contentType || "(空)"}`);
+  } else if (contentType === SVG_MEDIA_TYPE) {
+    const svgCheck = validateSvgBytes(options.bytes, { maxBytes });
+    if (!svgCheck.ok) {
+      throw new MediaIngestError("unsupported-media-type", svgCheck.message);
+    }
   }
 
   const checksum = await (options.computeChecksum ?? computeSha256Hex)(options.bytes);

@@ -250,38 +250,57 @@ export function toExecutionRecord(item: TaskExecutionDetail): PptaskExecutionRec
     ) {
       const mediaKind = item.result.mediaKind;
       const taskKind = `${mediaKind}-generation`;
+      const extraEntries = (item.result.outputs ?? [])
+        .filter((entry) => entry.index > 0 && entry.storageKey && entry.checksum);
+      const isSvgWithPreview =
+        mediaKind === "image" &&
+        extraEntries.length > 0 &&
+        (item.result.contentType === "image/svg+xml" ||
+          extraEntries.some((entry) => entry.contentType === "image/svg+xml"));
       /** 一份产物 → 一个稳定资产。多产物时序号决定画布卡片顺序与 provenance。 */
       const assetOf = (
         entry: { storageKey: string; checksum?: string; contentType?: string; size?: number },
         outputIndex: number,
         id: string
-      ): StoredAsset => ({
-        id,
-        title: outputIndex === 0 ? "生成资产" : `生成资产 ${outputIndex}`,
-        mediaKind,
-        source: "generated",
-        status: "ready",
-        createdAt: item.createdAt,
-        url: `/api/media/${entry.storageKey}`,
-        ...(outputIndex === 0 && item.result!.durationSeconds !== undefined
-          ? { durationSeconds: item.result!.durationSeconds }
-          : {}),
-        provenance: {
-          taskNodeId: item.nodeId,
-          taskKind,
-          runId: item.runId,
-          outputIndex
-        },
-        metadata: {
-          storageKey: entry.storageKey,
-          checksum: entry.checksum ?? "",
-          contentType: entry.contentType ?? defaultContentType(mediaKind),
-          ...(outputIndex === 0 && item.result!.motion
-            ? { motion: item.result!.motion, fps: item.result!.motion.fps }
+      ): StoredAsset => {
+        const contentType = entry.contentType ?? defaultContentType(mediaKind);
+        const title = isSvgWithPreview
+          ? contentType === "image/svg+xml"
+            ? "矢量原件 (SVG)"
+            : contentType === "image/png"
+              ? "栅格预览 (PNG)"
+              : "栅格预览"
+          : outputIndex === 0
+            ? "生成资产"
+            : `生成资产 ${outputIndex}`;
+        return {
+          id,
+          title,
+          mediaKind,
+          source: "generated",
+          status: "ready",
+          createdAt: item.createdAt,
+          url: `/api/media/${entry.storageKey}`,
+          ...(outputIndex === 0 && item.result!.durationSeconds !== undefined
+            ? { durationSeconds: item.result!.durationSeconds }
             : {}),
-          size: entry.size ?? 0
-        }
-      });
+          provenance: {
+            taskNodeId: item.nodeId,
+            taskKind,
+            runId: item.runId,
+            outputIndex
+          },
+          metadata: {
+            storageKey: entry.storageKey,
+            checksum: entry.checksum ?? "",
+            contentType,
+            ...(outputIndex === 0 && item.result!.motion
+              ? { motion: item.result!.motion, fps: item.result!.motion.fps }
+              : {}),
+            size: entry.size ?? 0
+          }
+        };
+      };
       const mainAsset = assetOf(
         {
           storageKey: item.result.storageKey,
@@ -293,9 +312,7 @@ export function toExecutionRecord(item: TaskExecutionDetail): PptaskExecutionRec
         `asset-${item.runId}`
       );
       // 多产物：每张都落成独立资产（缺 checksum 的条目不可用，跳过而不是伪造）。
-      const extras = (item.result.outputs ?? [])
-        .filter((entry) => entry.index > 0 && entry.storageKey && entry.checksum)
-        .map((entry) => assetOf(entry, entry.index, `asset-${item.runId}-${entry.index}`));
+      const extras = extraEntries.map((entry) => assetOf(entry, entry.index, `asset-${item.runId}-${entry.index}`));
       const assets = [mainAsset, ...extras];
       const poster = item.result.poster;
       const posterAsset: StoredAsset | undefined =

@@ -325,7 +325,12 @@ function applyObjectHeaders(
   length: number
 ): void {
   res.setHeader("Content-Type", contentType ?? "application/octet-stream");
-  if (["text/html","text/css","application/javascript","text/javascript"].includes(contentType ?? "")) res.setHeader("Content-Disposition", "attachment");
+  if (["text/html","text/css","application/javascript","text/javascript","image/svg+xml"].includes(contentType ?? "")) {
+    res.setHeader("Content-Disposition", "attachment");
+  }
+  if (contentType === "image/svg+xml") {
+    res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'");
+  }
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Content-Length", String(length));
   res.setHeader("Accept-Ranges", "bytes");

@@ -30,6 +30,7 @@ export * from "./task/generation-parameters/index.js";
 export * from "./task/video-parameters.js";
 export * from "./media/keys.js";
 export * from "./media/image-type.js";
+export * from "./media/svg.js";
 export * from "./media/protocol.js";
 export * from "./media/storage.js";
 export * from "./media/variants.js";

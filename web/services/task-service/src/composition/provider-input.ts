@@ -2,7 +2,7 @@
  * Task Service composition：provider 输入构造
  * （自 `composition.ts` 拆出，change: 2026-10-09-refactor-large-source-files-and-remove-compatibility，R10）。
  */
-import { inferMediaKindFromType, type TaskSubmitRequest } from "@woohaa3/contracts";
+import { SVG_MEDIA_TYPE, inferMediaKindFromType, isSvgBytes, type TaskSubmitRequest } from "@woohaa3/contracts";
 import type { MediaClient } from "../clients/media-client.js";
 import type { ArkVideoImageAsset, ArkVideoImageAssetInput, ArkVideoImageBinary } from "../providers/ark-types.js";
 
@@ -125,6 +125,9 @@ async function readImageBinary(url: string): Promise<ArkVideoImageBinary> {
   const mimeType = (response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase()) || "image/png";
   if (!mimeType.startsWith("image/")) throw new Error("Seedance 参考素材不是图片");
   const bytes = new Uint8Array(await response.arrayBuffer());
+  if (mimeType === SVG_MEDIA_TYPE || isSvgBytes(bytes)) {
+    throw new Error("暂不支持将 SVG 矢量图作为参考图输入；请改用光栅图片或伴生 PNG 预览");
+  }
   const extension = mimeType === "image/jpeg" ? "jpg" : mimeType.split("/", 2)[1] || "png";
   return { bytes, mimeType, fileName: `reference.${extension}` };
 }
