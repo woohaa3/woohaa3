@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "extensionId": "aistudio-provider",
+  "metadata": { "module": "./shared", "export": "AISTUDIO_PLUGIN_METADATA", "order": 34 },
+  "hostPlugin": { "module": "./backend", "factory": "createAiStudioProviderPlugin", "features": ["provider"], "order": 22 },
+  "icon": { "asset": "./assets/icon.png" },
+  "version": "1.0.0",
+  "engines": {
+    "hostAbi": "^1.0.0",
+    "sdkAbi": "^1.0.0",
+    "protocolVersion": 1,
+    "host": { "generation": 1, "log": 1 }
+  }
+}

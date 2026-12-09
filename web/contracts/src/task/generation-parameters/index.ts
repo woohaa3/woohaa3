@@ -96,6 +96,24 @@ export {
   type AlibabaSizePreset,
   type AlibabaSizeTable
 } from "./cards/image/alibaba/index.js";
+// Google（AI Studio / Gemini Nano Banana）模型语义住在卡片目录里（`cards/image/google`）。
+export {
+  GOOGLE_AISTUDIO_CARDS,
+  GOOGLE_EXTENDED_ASPECT_RATIOS,
+  GOOGLE_IMAGE_CARDS,
+  GOOGLE_IMAGE_PRESETS,
+  GOOGLE_STANDARD_ASPECT_RATIOS,
+  googleBackgroundField,
+  googleFamilySchema,
+  googleGatewayRequestFields,
+  googleImagePresetFor,
+  googleOutputFormatField,
+  googleSpecOfCard,
+  googleThinkingLevelField,
+  type GoogleImagePreset,
+  type GoogleOutputFormat,
+  type GoogleThinkingLevel
+} from "./cards/image/google/index.js";
 export {
   cardEnumValues,
   cardImageReferenceLimit,

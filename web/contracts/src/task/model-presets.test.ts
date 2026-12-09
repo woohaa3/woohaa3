@@ -28,11 +28,18 @@ describe("生成模型参数预设", () => {
   });
 
   it("Gemini / Nano Banana / GPT Image 使用各自画幅与分辨率", () => {
+    expect(imageModelPresetFor("gemini-nano-banana-3")?.aspectRatios).toHaveLength(14);
+    expect(imageModelPresetFor("gemini-nano-banana-3")?.resolutions).toEqual(["1K", "2K", "4K", "8K"]);
+    for (const alias of ["nanobanana3", "nanobanana-3", "nano-banana-3", "vertex-gemini-nano-banana-3"]) {
+      expect(imageModelPresetFor(alias)?.id, alias).toBe("nano-banana-3");
+      expect(imageModelPresetFor(alias)?.resolutions, alias).toEqual(["1K", "2K", "4K", "8K"]);
+    }
     expect(imageModelPresetFor("gemini-3-pro-image")?.aspectRatios).toHaveLength(10);
     expect(imageModelPresetFor("gemini-3.1-flash-image")?.aspectRatios).toHaveLength(14);
     expect(imageModelPresetFor("gemini-3.1-flash-image")?.resolutions).toContain("512");
     expect(imageModelPresetFor("gemini-3.1-flash-lite-image")?.resolutions).toEqual(["1K"]);
     expect(imageModelPresetFor("gemini-nano-banana-2.1")?.resolutions).toEqual(["1K", "2K", "4K"]);
+    expect(imageModelPresetFor("gemini-nano-banana-2.1")?.aspectRatios).toHaveLength(14);
     expect(imageModelPresetFor("gpt-image-2.5-flare")?.adaptiveAspectRatio).toBe(true);
   });
 

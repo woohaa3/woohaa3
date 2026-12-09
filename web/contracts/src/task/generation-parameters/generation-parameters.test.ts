@@ -26,6 +26,7 @@ import {
 } from "./index.js";
 import { canvasModelCapabilities } from "../model-capabilities.js";
 import { ALIBABA_CARDS, alibabaSizePresetFor } from "./cards/image/alibaba/alibaba-cards.js";
+import { GOOGLE_AISTUDIO_CARDS, googleImagePresetFor } from "./cards/image/google/google-cards.js";
 import { seedreamSizePresetFor } from "./cards/image/ark/seedream-cards.js";
 import { seedreamSupportsTransparentBackground } from "./cards/image/ark/seedream-spec.js";
 import { videoFamilyFor, videoFamilyParameters, videoPixelSize, videoRequestFields } from "../video-parameters.js";
@@ -511,6 +512,50 @@ describe("卡片表", () => {
       expect(card.keeps.includes("background"), card.id).toBe(
         seedreamSupportsTransparentBackground(preset!)
       );
+    }
+  });
+
+  it("Nano Banana 3 卡片覆盖 1K–8K、14 画幅、原生透明背景（联动 PNG）与 14 图参考", () => {
+    const { model, dropped } = composePresetCard(cardById("nano-banana-3"));
+    const properties = propertiesOf(model);
+    expect(properties).toHaveProperty("aspectRatio");
+    expect(properties).toHaveProperty("resolution");
+    expect(properties).toHaveProperty("background");
+    expect(properties).toHaveProperty("outputFormat");
+    expect(dropped).toContain("quality");
+    expect(dropped).toContain("n");
+
+    const resolution = properties.resolution as { enum: Array<{ value: string }> };
+    expect(resolution.enum.map((entry) => entry.value)).toEqual(["1K", "2K", "4K", "8K"]);
+
+    const background = properties.background as {
+      default?: string;
+      enum: Array<{ value: string; "x-pptask-requires"?: Record<string, unknown> }>;
+    };
+    expect(background.default).toBe("auto");
+    expect(background.enum.map((entry) => entry.value)).toEqual(["auto", "transparent", "opaque"]);
+    expect(background.enum.find((entry) => entry.value === "transparent")?.["x-pptask-requires"]).toEqual({
+      outputFormat: "png"
+    });
+    expect(model.bindings.find((b) => b.semantic === "reference-image")?.maxItems).toBe(14);
+  });
+
+  it("Google AI Studio 卡片的 keeps 与卡片能力一致", () => {
+    expect(GOOGLE_AISTUDIO_CARDS.map((card) => card.providerModelId)).toEqual([
+      "gemini-nano-banana-3",
+      "gemini-nano-banana-2.1",
+      "gemini-3.1-flash-image",
+      "gemini-3.1-flash-lite-image",
+      "gemini-3-pro-image",
+      "gemini-2.5-flash-image"
+    ]);
+    for (const card of GOOGLE_AISTUDIO_CARDS) {
+      const spec = googleImagePresetFor(card.providerModelId);
+      expect(spec, card.id).toBeDefined();
+      expect(card.vendor).toBe("google");
+      expect(card.keeps.includes("background"), card.id).toBe(spec!.supportsTransparentBackground);
+      expect(card.keeps.includes("outputFormat"), card.id).toBe(spec!.supportsOutputFormat);
+      expect(card.limits?.references?.image?.max ?? 0).toBe(spec!.maxReferenceImages);
     }
   });
 

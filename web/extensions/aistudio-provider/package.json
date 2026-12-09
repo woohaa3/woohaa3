@@ -1,0 +1,38 @@
+{
+  "name": "@woohaa3/extension-aistudio-provider",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Google AI Studio（Gemini API）生图 Provider：Nano Banana 3 / 2.1 / Pro 与 Gemini Flash Image 系列，支持文生图、多图参考编辑与原生透明背景。",
+  "exports": {
+    "./backend": {
+      "types": "./src/backend.ts",
+      "import": "./dist/backend.js"
+    },
+    "./shared": {
+      "types": "./src/shared.ts",
+      "import": "./dist/shared.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "extension.json",
+    "assets"
+  ],
+  "scripts": {
+    "build": "node ../../scripts/build-package.mjs --entry src/backend.ts --outdir dist --platform node --entry-name backend && node ../../scripts/build-package.mjs --entry src/shared.ts --outdir dist --platform neutral --entry-name shared",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sdppp/pptask": "workspace:*",
+    "@woohaa3/contracts": "workspace:*",
+    "@woohaa3/provider-sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.3",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12"
+  }
+}

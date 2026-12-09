@@ -18,6 +18,12 @@ import {
   SEEDREAM_SIZE_PRESETS,
   type SeedreamSizePreset
 } from "./generation-parameters/cards/image/ark/index.js";
+import {
+  GOOGLE_EXTENDED_ASPECT_RATIOS,
+  GOOGLE_IMAGE_PRESETS,
+  GOOGLE_STANDARD_ASPECT_RATIOS,
+  type GoogleImagePreset
+} from "./generation-parameters/cards/image/google/index.js";
 
 /** 通用图片画幅（TokenHub / Seedream 等）。 */
 export const IMAGE_ASPECT_RATIOS_STANDARD = [
@@ -25,14 +31,10 @@ export const IMAGE_ASPECT_RATIOS_STANDARD = [
 ] as const;
 
 /** Gemini 3 Pro Image / Nano Banana 系列共有的画幅。 */
-export const GEMINI_IMAGE_ASPECT_RATIOS = [
-  "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9",
-] as const;
+export const GEMINI_IMAGE_ASPECT_RATIOS = GOOGLE_STANDARD_ASPECT_RATIOS;
 
-/** Gemini 3.1 Flash Image 额外支持的极端画幅。 */
-export const GEMINI_FLASH_IMAGE_ASPECT_RATIOS = [
-  "1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9",
-] as const;
+/** Gemini 3.1 Flash Image / Nano Banana 2.1 / Nano Banana 3 支持的 14 种画幅。 */
+export const GEMINI_FLASH_IMAGE_ASPECT_RATIOS = GOOGLE_EXTENDED_ASPECT_RATIOS;
 
 /** GPT Image 的画幅；与像素表一一对应。 */
 export const GPT_IMAGE_ASPECT_RATIOS = [
@@ -70,57 +72,21 @@ const HY_IMAGE_PRESET: GenerationImageModelPreset = {
   defaultResolution: "1.5K",
 };
 
-const GEMINI_PRO_PRESET: GenerationImageModelPreset = {
-  id: "gemini-3-pro-image",
-  aliases: ["gemini-3-pro-image", "vertex-gemini-3-pro-image"],
-  aspectRatios: GEMINI_IMAGE_ASPECT_RATIOS,
-  adaptiveAspectRatio: true,
-  resolutions: ["1K", "2K", "4K"],
-  defaultResolution: "1K",
-};
-
-const GEMINI_FLASH_LITE_PRESET: GenerationImageModelPreset = {
-  id: "gemini-3.1-flash-lite-image",
-  aliases: ["gemini-3.1-flash-lite-image", "vertex-gemini-3.1-flash-lite-image"],
-  aspectRatios: GEMINI_IMAGE_ASPECT_RATIOS,
-  adaptiveAspectRatio: true,
-  resolutions: ["1K"],
-  defaultResolution: "1K",
-};
-
-const GEMINI_FLASH_PRESET: GenerationImageModelPreset = {
-  id: "gemini-3.1-flash-image",
-  aliases: ["gemini-3.1-flash-image", "vertex-gemini-3.1-flash-image"],
-  aspectRatios: GEMINI_FLASH_IMAGE_ASPECT_RATIOS,
-  adaptiveAspectRatio: true,
-  resolutions: ["512", "1K", "2K", "4K"],
-  defaultResolution: "1K",
-};
-
-const GEMINI_LEGACY_PRESET: GenerationImageModelPreset = {
-  id: "gemini-2.5-flash-image",
-  aliases: ["gemini-2.5-flash-image"],
-  aspectRatios: GEMINI_IMAGE_ASPECT_RATIOS,
-  adaptiveAspectRatio: true,
-  resolutions: ["1K"],
-  defaultResolution: "1K",
-};
-
-const NANO_BANANA_PRESET: GenerationImageModelPreset = {
-  id: "nanobanana-2.1",
-  aliases: [
-    "nanobanana2.1",
-    "nanobanana-2.1",
-    "gemini-nano-banana-2.1",
-    "nanobanana2",
-    "nanobanana-2",
-    "gemini-nano-banana-2",
-  ],
-  aspectRatios: GEMINI_IMAGE_ASPECT_RATIOS,
-  adaptiveAspectRatio: true,
-  resolutions: ["1K", "2K", "4K"],
-  defaultResolution: "1K",
-};
+/**
+ * Google（AI Studio / Gemini Nano Banana）各版本的画幅与分辨率档位来自卡片
+ * （`cards/image/google/`），与 Seedream 保持同一条「卡片是唯一真相」原则。
+ */
+function googlePreset(spec: GoogleImagePreset): GenerationImageModelPreset {
+  const aliases = [...new Set([spec.providerModelId.toLowerCase(), ...(spec.aliases ?? [])])];
+  return {
+    id: spec.id,
+    aliases,
+    aspectRatios: spec.aspectRatios,
+    adaptiveAspectRatio: true,
+    resolutions: spec.resolutions,
+    defaultResolution: spec.defaultResolution,
+  };
+}
 
 const GPT_IMAGE_PRESET: GenerationImageModelPreset = {
   id: "gpt-image",
@@ -162,11 +128,7 @@ export const IMAGE_MODEL_PRESETS: readonly GenerationImageModelPreset[] = [
     resolutions: ["1K"],
     defaultResolution: "1K",
   },
-  GEMINI_PRO_PRESET,
-  GEMINI_FLASH_LITE_PRESET,
-  GEMINI_FLASH_PRESET,
-  GEMINI_LEGACY_PRESET,
-  NANO_BANANA_PRESET,
+  ...GOOGLE_IMAGE_PRESETS.map(googlePreset),
   GPT_IMAGE_PRESET,
   ...SEEDREAM_SIZE_PRESETS.map(seedreamPreset),
 ];

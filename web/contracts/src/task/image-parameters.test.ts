@@ -74,6 +74,19 @@ describe("imageFamilyParameters", () => {
   it("gemini 与 gpt-image 的默认值/取值域随模型代际变化", () => {
     const gemini = imageFamilyParameters("gemini-2.5-flash-image")!;
     expect(gemini.defaults.resolution).toBe("1K");
+    expect(gemini.maxReferenceImages).toBe(3);
+
+    const nb3 = imageFamilyParameters("nanobanana3")!;
+    expect(Object.keys(nb3.properties).sort()).toEqual(["aspectRatio", "background", "outputFormat", "resolution"]);
+    expect((nb3.properties.resolution as { enum: Array<{ value: string }> }).enum.map((e) => e.value))
+      .toEqual(["1K", "2K", "4K", "8K"]);
+    expect(nb3.defaults).toEqual({
+      resolution: "1K",
+      aspectRatio: "auto",
+      background: "auto",
+      outputFormat: "png"
+    });
+    expect(nb3.maxReferenceImages).toBe(14);
 
     const gpt = imageFamilyParameters("gpt-image-2.5")!;
     expect(gpt.defaults.quality).toBe("auto");
@@ -186,11 +199,22 @@ describe("imageRequestFields", () => {
     expect(imageRequestFields("seedream-5-lite", { background: "transparent" })).toEqual({ size: "2K" });
   });
 
-  it("gemini 发 flat 字段，自适应不下发比例", () => {
+  it("gemini 发 flat 字段，自适应不下发比例；Nano Banana 3 透明背景强制 png", () => {
     expect(imageRequestFields("gemini-3.1-flash-image", { resolution: "2K", aspectRatio: "16:9" }))
       .toEqual({ aspect_ratio: "16:9", image_size: "2K" });
     expect(imageRequestFields("gemini-3.1-flash-image", { resolution: "2K", aspectRatio: "auto" }))
       .toEqual({ image_size: "2K" });
+    expect(imageRequestFields("nanobanana3", {
+      resolution: "8K",
+      aspectRatio: "21:9",
+      background: "transparent",
+      outputFormat: "jpeg"
+    })).toEqual({
+      aspect_ratio: "21:9",
+      image_size: "8K",
+      background: "transparent",
+      output_format: "png"
+    });
   });
 
   it("透明背景强制 PNG：非 png 的旧草稿被提升，JPEG 专属压缩被丢掉", () => {

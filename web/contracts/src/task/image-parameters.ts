@@ -46,6 +46,11 @@ import {
   alibabaRequestFields,
   alibabaSizePresetFor
 } from './generation-parameters/cards/image/alibaba/index.js';
+import {
+  googleFamilySchema,
+  googleGatewayRequestFields,
+  googleImagePresetFor
+} from './generation-parameters/cards/image/google/index.js';
 
 export type ImageParameterFamily = 'gemini' | 'gpt-image' | 'seedream' | 'alibaba' | 'generic';
 
@@ -142,6 +147,14 @@ export function imageFamilyParameters(modelId: string): {
 } | null {
   const family = imageParameterFamily(modelId);
   if (family === 'gemini') {
+    const googleSpec = googleImagePresetFor(modelId);
+    if (googleSpec !== undefined) {
+      return {
+        maxReferenceImages: googleSpec.maxReferenceImages,
+        schemaVersion: 'litellm-gemini-image/v1',
+        ...googleFamilySchema(googleSpec),
+      };
+    }
     const profile = geminiProfile(modelId);
     const preset = imageModelPresetFor(modelId);
     const defaultResolution = preset?.defaultResolution ?? '1K';
@@ -269,6 +282,8 @@ export function imageRequestFields(
 }
 
 function geminiImageFields(modelId: string, input: Record<string, unknown>): Record<string, string | number> {
+  const googleSpec = googleImagePresetFor(modelId);
+  if (googleSpec !== undefined) return googleGatewayRequestFields(googleSpec, input);
   const profile = geminiProfile(modelId);
   const fields: Record<string, string | number> = {};
   const ratio = readText(input.aspectRatio ?? input.aspect_ratio);

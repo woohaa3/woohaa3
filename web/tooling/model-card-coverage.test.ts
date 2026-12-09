@@ -19,6 +19,8 @@ import {
   type PresetCard
 } from "@woohaa3/contracts";
 import { ARK_CATALOG, describeArkModel } from "../extensions/ark-provider/src/provider/index.js";
+import { AISTUDIO_IMAGE_MODELS } from "../extensions/aistudio-provider/src/catalog.js";
+import { describeAiStudioModel } from "../extensions/aistudio-provider/src/schema.js";
 import { BAILIAN_IMAGE_MODELS } from "../extensions/bailian-provider/src/catalog.js";
 import { describeBailianModel } from "../extensions/bailian-provider/src/schema.js";
 
@@ -164,6 +166,15 @@ describe("静态媒体模型卡硬门禁", () => {
     }
   });
 
+  it("Google AI Studio 目录中的每个生图模型都精确命中模型卡且能力边界零漂移", () => {
+    expect(AISTUDIO_IMAGE_MODELS.length).toBeGreaterThan(0);
+    for (const model of AISTUDIO_IMAGE_MODELS) {
+      const card = findExactCard("image", model.providerModelId);
+      expect(card, `Google AI Studio 模型 ${model.providerModelId} 缺少精确 PresetCard`).toBeDefined();
+      assertSchemaMatchesCard(`aistudio:${model.providerModelId}`, describeAiStudioModel(model), card!);
+    }
+  });
+
   it("所有非通用模型卡必须声明官方文档地址与非空 keeps", () => {
     for (const card of BUILTIN_PRESET_CARDS) {
       if (card.vendor === "generic") continue;
@@ -179,6 +190,9 @@ describe("静态媒体模型卡硬门禁", () => {
     }
     for (const model of BAILIAN_IMAGE_MODELS) {
       assertHasCommonPresentation(`bailian:${model.id}`, describeBailianModel(model));
+    }
+    for (const model of AISTUDIO_IMAGE_MODELS) {
+      assertHasCommonPresentation(`aistudio:${model.providerModelId}`, describeAiStudioModel(model));
     }
   });
 });

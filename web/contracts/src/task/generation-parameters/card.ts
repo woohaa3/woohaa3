@@ -19,6 +19,7 @@
 import type { GenerationModelLimits } from "../model-capabilities.js";
 import type { SeedreamSizePreset } from "./cards/image/ark/seedream-spec.js";
 import type { AlibabaSizePreset } from "./cards/image/alibaba/alibaba-spec.js";
+import type { GoogleImagePreset } from "./cards/image/google/google-spec.js";
 import type { PresetModelType } from "./types.js";
 
 /**
@@ -73,6 +74,15 @@ export type PresetCard = {
    * `alibabaSizePresetFor` 读这里。
    */
   alibaba?: Omit<AlibabaSizePreset, "id" | "maxReferenceImages">;
+  /**
+   * Google（AI Studio / Gemini Nano Banana）生图模型语义：画幅、分辨率档位、原生透明背景、
+   * 输出格式与思考档位。
+   *
+   * 同样不存 `id`、`providerModelId` 与参考图上限（分别取自卡片根字段与 `limits`）。
+   * 家族（`image-parameters`）、跨 Provider 预设（`model-presets`）与 AI Studio Provider
+   * 通过 `googleImagePresetFor` 读这里。
+   */
+  google?: Omit<GoogleImagePreset, "id" | "providerModelId" | "maxReferenceImages">;
   /** 追加类型预设里没有的键（用于复刻服务端按类型写死的遗留形状）。 */
   adds?: readonly string[];
   /** 约束；缺省表示这张卡片不声明，前端不展示任何提示。 */
