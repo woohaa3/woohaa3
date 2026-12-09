@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "extensionId": "canvas-tidy",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "hostPlugin": {
     "module": "./backend",
     "factory": "createCanvasTidyPlugin",

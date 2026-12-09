@@ -265,7 +265,11 @@ export function planTidySelection(
 
   // 4. 分层排布：有依赖就按左右列排（源在左、目标在右），没依赖的单独排在下方。
   const layout = layeredLayout({
-    items: units.map((unit) => ({ width: unit.bounds.width, height: unit.bounds.height })),
+    items: units.map((unit) => ({
+      width: unit.bounds.width,
+      height: unit.bounds.height,
+      y: unit.bounds.y + unit.bounds.height / 2
+    })),
     edges,
     columnGap: gap * columnGapRatio,
     rowGap: gap,
@@ -278,10 +282,12 @@ export function planTidySelection(
     const target = layout.positions[index]!;
     const dx = anchorX + target.x - unit.bounds.x;
     const dy = anchorY + target.y - unit.bounds.y;
+    const positionChanged = Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6;
     for (const id of unit.nodeIds) {
       const node = byId.get(id)!;
-      const position = { x: node.position!.x + dx, y: node.position!.y + dy };
-      const positionChanged = node.position!.x !== position.x || node.position!.y !== position.y;
+      const position = unit.nodeIds.length === 1
+        ? { x: anchorX + target.x, y: anchorY + target.y }
+        : { x: node.position!.x + dx, y: node.position!.y + dy };
       // 只有单元代表节点（单张卡片）可能带尺寸变化；组成员尺寸永远不动。
       const resizeTarget = id === unit.representativeId ? unit.resize : null;
       const sizeChanged = !!resizeTarget

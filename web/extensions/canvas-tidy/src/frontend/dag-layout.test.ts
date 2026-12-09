@@ -22,7 +22,7 @@ describe("layeredLayout：按连线方向分层", () => {
     expect(result.positions[1]!.y).toBe(result.positions[2]!.y);
   });
 
-  it("一个源分支到两个目标：两个目标同层、纵向分开", () => {
+  it("一个源分支到两个目标：两个目标同层、纵向分开，且源卡片垂直居中", () => {
     const result = layeredLayout({
       items: [size, size, size],
       edges: [{ from: 0, to: 1 }, { from: 0, to: 2 }],
@@ -38,9 +38,11 @@ describe("layeredLayout：按连线方向分层", () => {
     // 纵向不重叠。
     const [a, b] = [result.positions[1]!, result.positions[2]!].sort((l, r) => l.y - r.y);
     expect(b!.y - (a!.y + size.height)).toBe(40);
+    // 源卡片垂直居中于两个目标之间。
+    expect(result.positions[0]!.y).toBe((a!.y + b!.y) / 2);
   });
 
-  it("两个源汇合到一个目标：源同层，目标更靠右", () => {
+  it("两个源汇合到一个目标：源同层，目标更靠右且垂直居中", () => {
     const result = layeredLayout({
       items: [size, size, size],
       edges: [{ from: 0, to: 2 }, { from: 1, to: 2 }],
@@ -51,6 +53,7 @@ describe("layeredLayout：按连线方向分层", () => {
     expect(result.positions[1]!.layer).toBe(0);
     expect(result.positions[2]!.layer).toBe(1);
     expect(result.positions[2]!.x).toBeGreaterThan(result.positions[0]!.x);
+    expect(result.positions[2]!.y).toBe((result.positions[0]!.y + result.positions[1]!.y) / 2);
   });
 
   it("取最长路径分层：A→B、A→C→B 时 B 在第三层（C 之后）", () => {
@@ -169,6 +172,96 @@ describe("layeredLayout：按连线方向分层", () => {
     });
     // 层 1 只有 B，但它要为通道留位，因此整图高度大于单层高度。
     expect(withSkip.height).toBeGreaterThan(size.height);
+  });
+
+  it("双分支各带一条跨层边（A→B1→C1、A→B2→C2 且 A→C1、A→C2）：对称紧凑，中间层不拉出大空洞", () => {
+    // 复现用户现场：单源 A 拆成上下两路，再与两路结果分别做对比（A→C1 / A→C2 为跨层边）。
+    // 旧实现里 relaxCenters 漏了相邻边且 placeRow 整体平移漂移，会把 B1 甩到最顶、A/B2/C1/C2 挤在底部。
+    const card = { width: 248, height: 232 };
+    const result = layeredLayout({
+      items: [card, card, card, card, card],
+      edges: [
+        { from: 0, to: 1 }, { from: 0, to: 2 },
+        { from: 1, to: 3 }, { from: 2, to: 4 },
+        { from: 0, to: 3 }, { from: 0, to: 4 }
+      ],
+      columnGap: 100,
+      rowGap: 40
+    });
+    const [a, b1, b2, c1, c2] = result.positions;
+    const center = (p: { y: number }) => p.y + card.height / 2;
+
+    // 整体对称：A 在垂直正中，B1/B2 与 C1/C2 分别关于 A 对称。
+    expect(center(a!)).toBeCloseTo((center(b1!) + center(b2!)) / 2, 3);
+    expect(center(a!)).toBeCloseTo((center(c1!) + center(c2!)) / 2, 3);
+
+    // 两条跨层弦均落在 B1 与 B2 之间，且距两侧卡片均不少于 rowGap。
+    const chord1 = (center(a!) + center(c1!)) / 2;
+    const chord2 = (center(a!) + center(c2!)) / 2;
+    expect(chord1).toBeGreaterThanOrEqual(b1!.y + card.height + 40);
+    expect(chord1).toBeLessThanOrEqual(b2!.y - 40);
+    expect(chord2).toBeGreaterThanOrEqual(b1!.y + card.height + 40);
+    expect(chord2).toBeLessThanOrEqual(b2!.y - 40);
+
+    // 高度紧凑（不会像旧实现那样炸到 >1000）。
+    expect(result.height).toBeLessThanOrEqual(720);
+  });
+
+  it("双分支输入顺序交叉时自动解开连线交叉，且保持相同紧凑对称结果", () => {
+    const card = { width: 248, height: 232 };
+    // 目标列故意把与 B1 相连的节点放下标 4、与 B2 相连的放下标 3。
+    const result = layeredLayout({
+      items: [card, card, card, card, card],
+      edges: [
+        { from: 0, to: 1 }, { from: 0, to: 2 },
+        { from: 1, to: 4 }, { from: 2, to: 3 },
+        { from: 0, to: 4 }, { from: 0, to: 3 }
+      ],
+      columnGap: 100,
+      rowGap: 40
+    });
+    const [, b1, b2, cBottom, cTop] = result.positions;
+    expect(b1!.y).toBeLessThan(b2!.y);
+    // 与上支 B1 相连的 cTop 应排在 cBottom 上方，不交叉。
+    expect(cTop!.y).toBeLessThan(cBottom!.y);
+  });
+
+  it("多跨层边（跨 2 个中间层）在每一中间层都保持清障且对称", () => {
+    // A → B → C → D、A → E → F → D，外加 A → D 贯穿层 1 与层 2。
+    const result = layeredLayout({
+      items: Array.from({ length: 6 }, () => size),
+      edges: [
+        { from: 0, to: 1 }, { from: 1, to: 2 }, { from: 2, to: 5 },
+        { from: 0, to: 3 }, { from: 3, to: 4 }, { from: 4, to: 5 },
+        { from: 0, to: 5 }
+      ],
+      columnGap: 100,
+      rowGap: 40
+    });
+    const [a, b, c, e, f, d] = result.positions;
+    const midY = a!.y + size.height / 2;
+    expect(d!.y + size.height / 2).toBeCloseTo(midY, 3);
+    expect(b!.y + size.height).toBeLessThanOrEqual(midY - 40);
+    expect(e!.y).toBeGreaterThanOrEqual(midY + 40);
+    expect(c!.y + size.height).toBeLessThanOrEqual(midY - 40);
+    expect(f!.y).toBeGreaterThanOrEqual(midY + 40);
+  });
+
+  it("两个独立的连线子图各自对齐，不互相拉偏", () => {
+    // 子图 1：0 → 1, 0 → 2；子图 2：3 → 4。
+    const result = layeredLayout({
+      items: Array.from({ length: 5 }, () => size),
+      edges: [
+        { from: 0, to: 1 }, { from: 0, to: 2 },
+        { from: 3, to: 4 }
+      ],
+      columnGap: 100,
+      rowGap: 40
+    });
+    const [n0, n1, n2, n3, n4] = result.positions;
+    expect(n0!.y).toBe((n1!.y + n2!.y) / 2);
+    expect(n3!.y).toBe(n4!.y);
+    expect(n3!.y).toBeGreaterThanOrEqual(n2!.y + size.height + 40);
   });
 
   it("空输入安全返回", () => {

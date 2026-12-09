@@ -10,16 +10,18 @@
  * 只分层还不够。考虑 `A→B`、`A→C`、`B→C`：C 因为最长路径落在层 2，而 A 有一条**跨层边**直达 C。
  * 这条边横穿层 1，层 1 的 B 会正好坐在两个端点之间把线挡住——看起来就是「线断了、信息丢了」。
  *
- * 所以跨层边在它穿过的每个中间层里占一个**通道槽位**，通道与真实卡片一起参与层内排序与间距
- * 约束：中间层的卡片被推开，跨层边有了自己的走线空隙。
+ * 画布的连线由渲染器直接从源卡片右侧中点画到目标卡片左侧中点（三次贝塞尔曲线，不经中间拐点），
+ * 在中间层 `k` 的中线处穿过 `(1 - α)·y(u) + α·y(v)`。因此先用真实卡片求出自然的层序与中心线，
+ * 按每条跨层边的自然弦高决定它落在中间层哪两张卡片之间，再做「连线对齐 + 跨层弦清障 + 层内保序
+ * 无重叠」的联合投影：中间层卡片被推开，跨层边留出 `rowGap` 空隙，同时不扭曲其它邻居对齐。
  *
  * ## 步骤（Sugiyama 骨架的最小子集）
  *
  * 1. **分层**：Kahn 拓扑序 + 最长路径。成环（回边）不构成层约束——环没有可满足的左右次序，
  *    按稳定顺序兜底且不递归；
- * 2. **排序**：层内按邻居重心排序，通道与卡片一起参与，减少连线交叉；
- * 3. **定位**：以**中心线**为坐标做几轮松弛（通道对齐链上邻居的平均，卡片对齐邻居平均），
- *    每轮用「保序 + 最小间距」的单调投影收口——通道两侧因此各留出 `rowGap` 的空隙。
+ * 2. **排序**：先按原始纵向位置（可选）保序，再做左右双向重心扫描减少连线交叉；
+ * 3. **定位**：先对全部真实连线做阻尼松弛 + 层内精确保序投影（PAVA，避免全局漂移与空洞放大），
+ *    再为每条跨层边在中间层建立弦高清障约束并联合投影收口。
  *
  * **孤立项**（与选区里任何东西都没有连线）不塞进任何一列——塞进最后一列会被读成「最终的产物」，
  * 塞进第一列会被读成「源头」。它们单独排在流程下方一行，用更大的间距明确分开。
@@ -27,7 +29,12 @@
  * 纯函数：只做数值计算，不读画布、不写 store、不产生命令。
  */
 
-export type LayoutItemSize = { width: number; height: number };
+export type LayoutItemSize = {
+  width: number;
+  height: number;
+  /** 可选：卡片整理前的纵向参考位置（如中心 y），用于同层并列时尽量保持用户原有的上下顺序。 */
+  y?: number;
+};
 
 /** 项之间的有向依赖（由节点连线归约而来；`from` 排左、`to` 排右）。 */
 export type LayoutEdge = { from: number; to: number };
@@ -60,20 +67,30 @@ export type LayeredLayoutResult = {
   height: number;
 };
 
-/** 层内槽位：真实卡片，或一条跨层边在该层预留的通道。 */
-type Slot = {
-  /** 稳定身份（`n<index>` / `c<from><to>@<layer>`）。 */
-  id: string;
-  kind: "node" | "channel";
-  /** 真实卡片的项下标；通道为 -1。 */
-  index: number;
-  height: number;
+/** 跨层边在某个中间层的清障约束：真实卡片必须位于弦的上方或下方至少 `clearance`。 */
+type SkipConstraint = {
+  from: number;
+  to: number;
+  /** 中间层沿连线的线性插值权重 `(k - fromLayer) / (toLayer - fromLayer)`。 */
+  alpha: number;
+  /** 需要让位的中间层真实卡片下标。 */
+  node: number;
+  /** `"above"` 表示卡片在弦上方；`"below"` 表示卡片在弦下方。 */
+  side: "above" | "below";
+  /** 卡片中心到弦的最小纵向距离：`nodeHeight / 2 + rowGap`。 */
+  clearance: number;
 };
 
-/** 松弛迭代次数：小图 6 轮足够，且结果确定。 */
-const RELAX_ROUNDS = 6;
-/** 重心排序迭代次数。 */
+/** 真实节点基础松弛最大迭代次数（带阻尼 + 提前收敛退出，不会双周期振荡）。 */
+const BASE_RELAX_ROUNDS = 48;
+/** 带跨层清障约束时的联合松弛轮数。 */
+const CONSTRAINED_PULL_ROUNDS = 16;
+/** 纯约束投影的最大轮数（提前收敛则退出）。 */
+const MAX_PROJECTION_ROUNDS = 64;
+/** 重心排序迭代次数（每轮含从左到右 + 从右到左各一次扫描）。 */
 const ORDER_ROUNDS = 4;
+/** 松弛与约束投影的收敛容差。 */
+const CONVERGENCE_EPSILON = 1e-10;
 
 /**
  * 计算分层布局。返回的坐标以 (0,0) 为左上原点，调用方自行加锚点偏移。
@@ -117,41 +134,45 @@ export function layeredLayout(input: LayeredLayoutInput): LayeredLayoutResult {
     const layerOf = new Map<number, number>();
     layers.forEach((layer, layerIndex) => { for (const node of layer) layerOf.set(node, layerIndex); });
 
-    const slots = buildSlots(layers, items, edges, layerOf);
-    const chains = buildChains(edges, layerOf);
-    orderSlots(slots, chains, edges, layerOf);
-    const centers = relaxCenters(slots, chains, rowGap);
+    // 层内初始序：若调用方提供了整理前纵向位置，尽量维持原有上下次序，不平白把分支上下翻个个。
+    for (const layer of layers) {
+      layer.sort((a, b) => {
+        const ya = items[a]!.y;
+        const yb = items[b]!.y;
+        if (ya !== undefined && yb !== undefined && ya !== yb) return ya - yb;
+        return a - b;
+      });
+    }
 
-    // 列宽只由真实卡片决定：通道不占横向空间，它只是纵向让位的占位。
-    const layerWidths = slots.map((layer) => Math.max(
-      0,
-      ...layer.filter((slot) => slot.kind === "node").map((slot) => items[slot.index]!.width)
-    ));
+    orderLayers(layers, edges, layerOf);
+    const centers = positionLayers(layers, items, edges, layerOf, rowGap);
+
+    const layerWidths = layers.map((layer) => Math.max(0, ...layer.map((index) => items[index]!.width)));
 
     let columnX = 0;
     let minTop = Number.POSITIVE_INFINITY;
     let maxBottom = Number.NEGATIVE_INFINITY;
-    slots.forEach((layer, layerIndex) => {
-      for (const slot of layer) {
-        if (slot.kind !== "node") continue;
-        const height = items[slot.index]!.height;
-        const top = centers.get(slot.id)! - height / 2;
+    layers.forEach((layer, layerIndex) => {
+      for (const node of layer) {
+        const height = items[node]!.height;
+        const top = centers.get(node)! - height / 2;
         minTop = Math.min(minTop, top);
         maxBottom = Math.max(maxBottom, top + height);
-        positions[slot.index] = { x: columnX, y: top, layer: layerIndex };
+        positions[node] = { x: columnX, y: top, layer: layerIndex };
       }
       columnX += layerWidths[layerIndex]! + columnGap;
     });
 
-    // 整体上移到原点：松弛只关心相对位置。
+    // 整体上移到原点：松弛只关心相对位置；顺手去掉极小的浮点尾差（如 90.0000000001）。
     if (Number.isFinite(minTop)) {
-      for (const layer of slots) {
-        for (const slot of layer) {
-          if (slot.kind !== "node" || !positions[slot.index]) continue;
-          positions[slot.index] = { ...positions[slot.index]!, y: positions[slot.index]!.y - minTop };
+      for (const layer of layers) {
+        for (const node of layer) {
+          const current = positions[node];
+          if (!current) continue;
+          positions[node] = { ...current, y: snapNearInteger(current.y - minTop) };
         }
       }
-      dagHeight = maxBottom - minTop;
+      dagHeight = snapNearInteger(maxBottom - minTop);
     }
     dagWidth = Math.max(0, columnX - columnGap);
   }
@@ -188,217 +209,297 @@ export function layeredLayout(input: LayeredLayoutInput): LayeredLayoutResult {
   return { positions, width: totalWidth, height: totalHeight };
 }
 
-/** 每层槽位：先放该层的真实卡片，再按跨层边补通道。 */
-function buildSlots(
-  layers: readonly number[][],
-  items: readonly LayoutItemSize[],
-  edges: readonly LayoutEdge[],
-  layerOf: ReadonlyMap<number, number>
-): Slot[][] {
-  const slots: Slot[][] = layers.map((layer) => layer.map((index) => ({
-    id: nodeId(index),
-    kind: "node" as const,
-    index,
-    height: items[index]!.height
-  })));
-  for (const edge of edges) {
-    const from = layerOf.get(edge.from);
-    const to = layerOf.get(edge.to);
-    if (from === undefined || to === undefined) continue;
-    // 跨层边（层差 > 1）在它穿越的每个中间层占一个通道。
-    for (let layerIndex = from + 1; layerIndex < to; layerIndex += 1) {
-      slots[layerIndex]!.push({
-        id: channelId(edge, layerIndex),
-        kind: "channel",
-        index: -1,
-        height: 0
-      });
-    }
-  }
-  return slots;
-}
-
-function nodeId(index: number): string {
-  return `n${index}`;
-}
-
-function channelId(edge: LayoutEdge, layerIndex: number): string {
-  return `c${edge.from}>${edge.to}@${layerIndex}`;
-}
-
 /**
- * 每条跨层边的槽位链：源卡片 → 各中间层通道 → 目标卡片。
+ * 双向重心扫描排序（Sugiyama 减少交叉）。
  *
- * 松弛时沿链传播位置，通道因此被拉到两端之间，中间层卡片也被它挤开。
+ * 每层的位置都归一到 `(0, 1)`，跨层边与相邻边落在同一标尺上；分数相同时严格保留现有顺序，
+ * 避免对称分支在多次整理间来回翻转。
  */
-function buildChains(
-  edges: readonly LayoutEdge[],
-  layerOf: ReadonlyMap<number, number>
-): Map<string, string[]> {
-  const chains = new Map<string, string[]>();
-  for (const edge of edges) {
-    const from = layerOf.get(edge.from);
-    const to = layerOf.get(edge.to);
-    if (from === undefined || to === undefined || to - from <= 1) continue;
-    const chain = [nodeId(edge.from)];
-    for (let layerIndex = from + 1; layerIndex < to; layerIndex += 1) {
-      chain.push(channelId(edge, layerIndex));
-    }
-    chain.push(nodeId(edge.to));
-    chains.set(`${edge.from}>${edge.to}`, chain);
-  }
-  return chains;
-}
-
-/** 槽位之间的无向邻接（只连有连线关系的槽位；跨层边走完整条链）。 */
-function buildNeighbours(
-  chains: ReadonlyMap<string, readonly string[]>,
-  edges: readonly LayoutEdge[],
-  layerOf: ReadonlyMap<number, number>
-): Map<string, string[]> {
-  const neighbours = new Map<string, string[]>();
-  const link = (a: string, b: string) => {
-    const list = neighbours.get(a) ?? [];
-    if (!list.includes(b)) list.push(b);
-    neighbours.set(a, list);
-  };
-  for (const edge of edges) {
-    const from = layerOf.get(edge.from);
-    const to = layerOf.get(edge.to);
-    if (from === undefined || to === undefined) continue;
-    if (to - from > 1) {
-      const chain = chains.get(`${edge.from}>${edge.to}`);
-      if (!chain) continue;
-      for (let index = 0; index + 1 < chain.length; index += 1) {
-        link(chain[index]!, chain[index + 1]!);
-        link(chain[index + 1]!, chain[index]!);
-      }
-    } else {
-      link(nodeId(edge.from), nodeId(edge.to));
-      link(nodeId(edge.to), nodeId(edge.from));
-    }
-  }
-  return neighbours;
-}
-
-/** 层内按邻居重心排序（通道与卡片一起排），迭代若干轮以接近稳定。 */
-function orderSlots(
-  slots: Slot[][],
-  chains: ReadonlyMap<string, readonly string[]>,
+function orderLayers(
+  layers: number[][],
   edges: readonly LayoutEdge[],
   layerOf: ReadonlyMap<number, number>
 ): void {
-  const neighbours = buildNeighbours(chains, edges, layerOf);
+  const leftNeighbours = new Map<number, number[]>();
+  const rightNeighbours = new Map<number, number[]>();
+  const append = (map: Map<number, number[]>, key: number, value: number) => {
+    const list = map.get(key) ?? [];
+    list.push(value);
+    map.set(key, list);
+  };
+  for (const edge of edges) {
+    const fromLayer = layerOf.get(edge.from);
+    const toLayer = layerOf.get(edge.to);
+    if (fromLayer === undefined || toLayer === undefined || toLayer <= fromLayer) continue;
+    append(rightNeighbours, edge.from, edge.to);
+    append(leftNeighbours, edge.to, edge.from);
+  }
 
-  // 初始顺序 = 建槽时的顺序。
-  let keys = new Map<string, number>();
-  for (const layer of slots) layer.forEach((slot, index) => keys.set(slot.id, index));
+  const normalized = new Map<number, number>();
+  const refreshNormalized = () => {
+    for (const layer of layers) {
+      const length = layer.length;
+      layer.forEach((node, index) => normalized.set(node, (index + 0.5) / length));
+    }
+  };
+  refreshNormalized();
+
+  const sortLayerBy = (layer: number[], neighbours: ReadonlyMap<number, number[]>) => {
+    if (layer.length <= 1) return;
+    const score = new Map<number, number>();
+    const prevOrder = new Map<number, number>();
+    layer.forEach((node, index) => {
+      prevOrder.set(node, index);
+      const hits = neighbours.get(node);
+      if (!hits || hits.length === 0) {
+        score.set(node, normalized.get(node)!);
+      } else {
+        score.set(node, hits.reduce((sum, neighbour) => sum + normalized.get(neighbour)!, 0) / hits.length);
+      }
+    });
+    layer.sort((a, b) => (score.get(a)! - score.get(b)!) || (prevOrder.get(a)! - prevOrder.get(b)!));
+    refreshNormalized();
+  };
 
   for (let round = 0; round < ORDER_ROUNDS; round += 1) {
-    const next = new Map<string, number>();
-    for (const layer of slots) {
-      for (const slot of layer) {
-        const own = keys.get(slot.id) ?? 0;
-        const hits = (neighbours.get(slot.id) ?? [])
-          .map((id) => keys.get(id))
-          .filter((value): value is number => value !== undefined);
-        // 少量自身权重，避免完全被邻居拖走造成来回摆动。
-        next.set(slot.id, hits.length > 0
-          ? hits.reduce((sum, value) => sum + value, 0) / hits.length * 0.75 + own * 0.25
-          : own);
-      }
+    for (let layerIndex = 1; layerIndex < layers.length; layerIndex += 1) {
+      sortLayerBy(layers[layerIndex]!, leftNeighbours);
     }
-    keys = next;
-    for (const layer of slots) {
-      const sorted = [...layer].sort((a, b) => (keys.get(a.id)! - keys.get(b.id)!) || a.id.localeCompare(b.id));
-      layer.splice(0, layer.length, ...sorted);
+    for (let layerIndex = layers.length - 2; layerIndex >= 0; layerIndex -= 1) {
+      sortLayerBy(layers[layerIndex]!, rightNeighbours);
     }
   }
 }
 
 /**
- * 以中心线为坐标松弛各槽位位置。
+ * 计算所有真实卡片的中心 y 坐标：
  *
- * 每个槽位的期望值取所有邻居的中心平均；通道只有跨层边两端的邻居，于是天然被拉到两端之间。
- * 每轮用「保序 + 最小间距」的投影收口——这就是把中间层卡片推开的机制。
+ * 1. 先按全部前向边（`fromLayer < toLayer`）做阻尼松弛 + 层内 PAVA 投影，得到自然对称的基准位置；
+ * 2. 根据基准位置上每条跨层边的自然弦高，决定它在每个中间层落在哪两张卡片之间；
+ * 3. 有跨层约束时，联合执行「邻居对齐松弛 + 跨层弦最小位移投影 + 层内 PAVA 投影」，
+ *    保证既不压住跨层连线，又不把无约束卡片甩出大片空洞。
  */
-function relaxCenters(
-  slots: readonly Slot[][],
-  chains: ReadonlyMap<string, readonly string[]>,
+function positionLayers(
+  layers: readonly number[][],
+  items: readonly LayoutItemSize[],
+  edges: readonly LayoutEdge[],
+  layerOf: ReadonlyMap<number, number>,
   rowGap: number
-): Map<string, number> {
-  const neighbours = new Map<string, string[]>();
-  const link = (a: string, b: string) => {
+): Map<number, number> {
+  const neighbours = new Map<number, number[]>();
+  const link = (a: number, b: number) => {
     const list = neighbours.get(a) ?? [];
     if (!list.includes(b)) list.push(b);
     neighbours.set(a, list);
   };
-  for (const chain of chains.values()) {
-    for (let index = 0; index + 1 < chain.length; index += 1) {
-      link(chain[index]!, chain[index + 1]!);
-      link(chain[index + 1]!, chain[index]!);
-    }
+  const skipEdges: LayoutEdge[] = [];
+  for (const edge of edges) {
+    const fromLayer = layerOf.get(edge.from);
+    const toLayer = layerOf.get(edge.to);
+    if (fromLayer === undefined || toLayer === undefined || toLayer <= fromLayer) continue;
+    link(edge.from, edge.to);
+    link(edge.to, edge.from);
+    if (toLayer - fromLayer > 1) skipEdges.push(edge);
   }
 
-  const heightOf = new Map<string, number>();
-  for (const layer of slots) for (const slot of layer) heightOf.set(slot.id, slot.height);
-
-  let centers = new Map<string, number>();
-  for (const layer of slots) {
+  // 初始位置：各层从 0 起紧排。
+  const centers = new Map<number, number>();
+  for (const layer of layers) {
     let cursor = 0;
-    for (const slot of layer) {
-      centers.set(slot.id, cursor + slot.height / 2);
-      cursor += slot.height + rowGap;
+    for (const node of layer) {
+      const height = items[node]!.height;
+      centers.set(node, cursor + height / 2);
+      cursor += height + rowGap;
     }
   }
 
-  for (let round = 0; round < RELAX_ROUNDS; round += 1) {
-    const desired = new Map<string, number>();
-    for (const layer of slots) {
-      for (const slot of layer) {
-        const hits = (neighbours.get(slot.id) ?? [])
-          .map((id) => centers.get(id))
-          .filter((value): value is number => value !== undefined);
-        desired.set(slot.id, hits.length > 0
-          ? hits.reduce((sum, value) => sum + value, 0) / hits.length
-          : centers.get(slot.id)!);
+  // 第一阶段：全部真实卡片做阻尼邻居对齐（0.5 阻尼避免二分层来回振荡），收敛即停。
+  for (let round = 0; round < BASE_RELAX_ROUNDS; round += 1) {
+    const desired = new Map<number, number>();
+    for (const layer of layers) {
+      for (const node of layer) {
+        const own = centers.get(node)!;
+        const hits = neighbours.get(node);
+        if (!hits || hits.length === 0) {
+          desired.set(node, own);
+        } else {
+          const avg = hits.reduce((sum, neighbour) => sum + centers.get(neighbour)!, 0) / hits.length;
+          desired.set(node, own * 0.5 + avg * 0.5);
+        }
       }
     }
-    const next = new Map<string, number>();
-    for (const layer of slots) {
-      const row = placeRow(layer, desired, heightOf, rowGap);
-      layer.forEach((slot, index) => next.set(slot.id, row[index]!));
+    let maxDelta = 0;
+    for (const layer of layers) {
+      const placed = placeLayer(
+        layer.map((node) => desired.get(node)!),
+        layer.map((node) => items[node]!.height),
+        rowGap
+      );
+      layer.forEach((node, index) => {
+        const nextValue = placed[index]!;
+        maxDelta = Math.max(maxDelta, Math.abs(nextValue - centers.get(node)!));
+        centers.set(node, nextValue);
+      });
     }
-    centers = next;
+    if (maxDelta <= CONVERGENCE_EPSILON) break;
   }
+
+  if (skipEdges.length === 0) return centers;
+
+  // 第二阶段：根据自然弦高为每条跨层边在中间层选定最近的上下两张卡片，生成清障约束。
+  const constraints: SkipConstraint[] = [];
+  for (const edge of skipEdges) {
+    const fromLayer = layerOf.get(edge.from)!;
+    const toLayer = layerOf.get(edge.to)!;
+    for (let layerIndex = fromLayer + 1; layerIndex < toLayer; layerIndex += 1) {
+      const alpha = (layerIndex - fromLayer) / (toLayer - fromLayer);
+      const chordY = (1 - alpha) * centers.get(edge.from)! + alpha * centers.get(edge.to)!;
+      const layer = layers[layerIndex]!;
+      let aboveNode = -1;
+      let belowNode = -1;
+      for (const candidate of layer) {
+        if (centers.get(candidate)! <= chordY) aboveNode = candidate;
+        else if (belowNode === -1) belowNode = candidate;
+      }
+      if (aboveNode !== -1) {
+        constraints.push({
+          from: edge.from,
+          to: edge.to,
+          alpha,
+          node: aboveNode,
+          side: "above",
+          clearance: items[aboveNode]!.height / 2 + rowGap
+        });
+      }
+      if (belowNode !== -1) {
+        constraints.push({
+          from: edge.from,
+          to: edge.to,
+          alpha,
+          node: belowNode,
+          side: "below",
+          clearance: items[belowNode]!.height / 2 + rowGap
+        });
+      }
+    }
+  }
+
+  if (constraints.length === 0) return centers;
+
+  // 第三阶段：前若干轮带轻度邻居对齐，随后纯投影收敛到全部清障约束与层内间距同时满足。
+  const totalRounds = CONSTRAINED_PULL_ROUNDS + MAX_PROJECTION_ROUNDS;
+  for (let round = 0; round < totalRounds; round += 1) {
+    if (round < CONSTRAINED_PULL_ROUNDS) {
+      const next = new Map<number, number>();
+      for (const layer of layers) {
+        for (const node of layer) {
+          const own = centers.get(node)!;
+          const hits = neighbours.get(node);
+          if (!hits || hits.length === 0) {
+            next.set(node, own);
+          } else {
+            const avg = hits.reduce((sum, neighbour) => sum + centers.get(neighbour)!, 0) / hits.length;
+            next.set(node, own * 0.75 + avg * 0.25);
+          }
+        }
+      }
+      for (const [node, value] of next) centers.set(node, value);
+    }
+
+    // Cimmino 同时平均投影：所有受违约束的位移先累加再按命中次数均摊，
+    // 严格保持上下/左右对称性，且对任意可行线性不等式组保证收敛。
+    let maxViolation = 0;
+    const delta = new Map<number, number>();
+    const hits = new Map<number, number>();
+    const addDelta = (node: number, amount: number) => {
+      delta.set(node, (delta.get(node) ?? 0) + amount);
+      hits.set(node, (hits.get(node) ?? 0) + 1);
+    };
+    for (const constraint of constraints) {
+      const yFrom = centers.get(constraint.from)!;
+      const yTo = centers.get(constraint.to)!;
+      const yNode = centers.get(constraint.node)!;
+      const chordY = (1 - constraint.alpha) * yFrom + constraint.alpha * yTo;
+      const violation = constraint.side === "above"
+        ? (yNode + constraint.clearance) - chordY
+        : chordY - (yNode - constraint.clearance);
+      if (violation <= 0) continue;
+      maxViolation = Math.max(maxViolation, violation);
+      // 最小二乘正交投影到超平面 `(1 - α)y_u + αy_v - y_b >= clearance`（或反向）。
+      const normSq = (1 - constraint.alpha) ** 2 + constraint.alpha ** 2 + 1;
+      const sign = constraint.side === "above" ? 1 : -1;
+      addDelta(constraint.node, -(sign * violation) / normSq);
+      addDelta(constraint.from, (sign * (1 - constraint.alpha) * violation) / normSq);
+      addDelta(constraint.to, (sign * constraint.alpha * violation) / normSq);
+    }
+    for (const [node, sum] of delta) {
+      centers.set(node, centers.get(node)! + sum / hits.get(node)!);
+    }
+
+    // 层内始终用 PAVA 收口，确保同层卡片严格保序且间距 >= rowGap。
+    for (const layer of layers) {
+      const placed = placeLayer(
+        layer.map((node) => centers.get(node)!),
+        layer.map((node) => items[node]!.height),
+        rowGap
+      );
+      layer.forEach((node, index) => centers.set(node, placed[index]!));
+    }
+
+    if (round >= CONSTRAINED_PULL_ROUNDS && maxViolation <= CONVERGENCE_EPSILON) break;
+  }
+
   return centers;
 }
 
 /**
- * 单层定位：从期望值出发做单调投影，保证「层内顺序不变 + 相邻间距 ≥ rowGap」。
+ * 单层精确保序投影（Pool Adjacent Violators Algorithm / PAVA）。
  *
- * 先把每项往下推到不与前一项重叠，再把整层整体平移回期望的重心附近——整层平移不改变顺序与
- * 间距，因此两个约束都保持。返回每个槽位的中心 y。
+ * 在满足「层内顺序不变 + 相邻卡片净间距 >= rowGap」的前提下，求与 `desired` 平方偏差最小的解：
+ * 只有真正发生挤压的相邻块会合并居中，彼此离得够远的卡片完全不动，不会把远处卡片连带拽走。
  */
-function placeRow(
-  layer: readonly Slot[],
-  desired: ReadonlyMap<string, number>,
-  heightOf: ReadonlyMap<string, number>,
+function placeLayer(
+  desired: readonly number[],
+  heights: readonly number[],
   rowGap: number
 ): number[] {
-  if (layer.length === 0) return [];
-  const half = layer.map((slot) => heightOf.get(slot.id)! / 2);
-  const row = new Array<number>(layer.length);
-  for (let index = 0; index < layer.length; index += 1) {
-    const want = desired.get(layer[index]!.id)!;
-    if (index === 0) { row[index] = want; continue; }
-    const floor = row[index - 1]! + half[index - 1]! + rowGap + half[index]!;
-    row[index] = Math.max(want, floor);
+  const length = desired.length;
+  if (length === 0) return [];
+
+  const offsets = new Array<number>(length);
+  offsets[0] = 0;
+  for (let index = 1; index < length; index += 1) {
+    offsets[index] = offsets[index - 1]! + heights[index - 1]! / 2 + rowGap + heights[index]! / 2;
   }
-  // 整体回移，让整层重心贴近期望重心（纯平移，不破坏顺序与间距）。
-  const drift = row.reduce((sum, value, index) => sum + (value - desired.get(layer[index]!.id)!), 0) / row.length;
-  for (let index = 0; index < row.length; index += 1) row[index] = row[index]! - drift;
-  return row;
+
+  const blocks: Array<{ start: number; end: number; sum: number; count: number }> = [];
+  for (let index = 0; index < length; index += 1) {
+    blocks.push({ start: index, end: index, sum: desired[index]! - offsets[index]!, count: 1 });
+    while (blocks.length >= 2) {
+      const right = blocks[blocks.length - 1]!;
+      const left = blocks[blocks.length - 2]!;
+      if (left.sum / left.count <= right.sum / right.count) break;
+      left.end = right.end;
+      left.sum += right.sum;
+      left.count += right.count;
+      blocks.pop();
+    }
+  }
+
+  const result = new Array<number>(length);
+  for (const block of blocks) {
+    const mean = block.sum / block.count;
+    for (let index = block.start; index <= block.end; index += 1) {
+      result[index] = mean + offsets[index]!;
+    }
+  }
+  return result;
+}
+
+/** 消除投影收口留下的极微浮点尾差（如 89.9999999998 → 90、222.7499999998 → 222.75）。 */
+function snapNearInteger(value: number): number {
+  const snapped = Math.round(value * 4) / 4;
+  return Math.abs(value - snapped) < 1e-6 ? snapped : value;
 }
 
 /** 最长路径分层：按拓扑序推进，层 = 所有上游层 + 1；回边因上游尚未定层而被跳过。 */

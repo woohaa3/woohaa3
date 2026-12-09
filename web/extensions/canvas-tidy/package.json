@@ -1,6 +1,6 @@
 {
   "name": "@woohaa3/extension-canvas-tidy",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "一键整理扩展：多选后浮出按钮，按连线方向分层排布并按需缩回过大卡片；配置由宿主持久化。",

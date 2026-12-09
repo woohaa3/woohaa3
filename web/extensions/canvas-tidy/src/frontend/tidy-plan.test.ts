@@ -485,6 +485,42 @@ describe("按连线分层（而不是压成一行）", () => {
     expect(clearAbove || clearBelow).toBe(true);
   });
 
+  it("双分支带双跨层边整理后保持原有上下顺序，且再次整理幂等（无多余历史）", () => {
+    // 选中顺序故意把下支 b2 放在 b1 前面，但画布上 b1 在上、b2 在下——整理不应翻转分支。
+    let canvas = canvasWith([
+      { id: "a", x: 0, y: 200, width: 248, height: 232 },
+      { id: "b2", x: 360, y: 420, width: 248, height: 232 },
+      { id: "b1", x: 360, y: 40, width: 248, height: 232 },
+      { id: "c2", x: 720, y: 400, width: 380, height: 340 },
+      { id: "c1", x: 720, y: 80, width: 248, height: 232 }
+    ]);
+    canvas = connect(connect(connect(connect(connect(connect(
+      canvas,
+      "a", "b1"), "a", "b2"), "b1", "c1"), "b2", "c2"), "a", "c1"), "a", "c2");
+
+    const first = planTidySelection(canvas, ["a", "b2", "b1", "c2", "c1"]);
+    if (!first.ok) throw Error(first.reason);
+    const applied = applyCanvasCommands(canvas, first.commands);
+    if (!applied.ok) throw Error(applied.rejection.message);
+
+    const a = rectOf(applied.canvas, "a");
+    const b1 = rectOf(applied.canvas, "b1");
+    const b2 = rectOf(applied.canvas, "b2");
+    const c1 = rectOf(applied.canvas, "c1");
+    const c2 = rectOf(applied.canvas, "c2");
+
+    // 维持原有的上下分支，且源卡片垂直居中。
+    expect(b1.y).toBeLessThan(b2.y);
+    expect(c1.y).toBeLessThan(c2.y);
+    expect(a.y).toBeGreaterThan(b1.y);
+    expect(a.y).toBeLessThan(b2.y);
+
+    // 再次点击一键整理应完全幂等，不产生空历史。
+    const second = planTidySelection(applied.canvas, ["a", "b2", "b1", "c2", "c1"]);
+    if (!second.ok) throw Error(second.reason);
+    expect(second.commands).toEqual([]);
+  });
+
   it("连线指向选区外的节点不产生约束", () => {
     const canvas = connect(canvasWith([
       { id: "a", x: 0, y: 0, width: 248, height: 232 },
