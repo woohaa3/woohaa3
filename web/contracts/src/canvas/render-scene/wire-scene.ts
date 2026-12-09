@@ -200,6 +200,8 @@ export type BevyNodeAction = {
   label: string;
   /** 是否可用；false 时弱化绘制，仍回传命中由贡献决定是否响应。 */
   enabled: boolean;
+  /** 不可用时的可读原因（Web 动作栏悬停提示）。 */
+  reason?: string;
   /** 是否为独立设置箭头（图片/视频转换）；箭头自身是独立命中矩形。 */
   menu?: boolean;
 };

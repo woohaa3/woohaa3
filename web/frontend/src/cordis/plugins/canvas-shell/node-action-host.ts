@@ -79,6 +79,7 @@ export function describeActions<C, T extends ActionContributionLike<C>>(input: {
       id: contribution.id,
       label: descriptor.label,
       enabled: descriptor.enabled,
+      ...(descriptor.reason ? { reason: descriptor.reason } : {}),
       ...(descriptor.tone ? { tone: descriptor.tone } : {}),
       ...(icon ? { icon } : {}),
       ...(descriptor.iconOnly && icon ? { iconOnly: true } : {}),

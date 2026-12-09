@@ -129,11 +129,11 @@ it("shows download beside one rotation button and keeps download usable when rot
   const { host, slots, activate, setPresentation } = await mount();
   setPresentation({ actions: [
     { id: "download", label: "下载", enabled: true, icon: "download", iconOnly: true },
-    { id: "rotate", label: "旋转 90°", enabled: false, icon: "rotate-clockwise", iconOnly: true }
+    { id: "rotate", label: "旋转 90°", enabled: false, reason: "图片未就绪", icon: "rotate-clockwise", iconOnly: true }
   ] });
   await act(async () => slots.emit());
   const buttons = [...host.querySelectorAll<HTMLButtonElement>("button")];
-  expect(buttons.map(button => button.title)).toEqual(["下载", "旋转 90°"]);
+  expect(buttons.map(button => button.title)).toEqual(["下载", "旋转 90°：图片未就绪"]);
   expect(buttons[0]!.disabled).toBe(false);
   expect(buttons[1]!.disabled).toBe(true);
   expect(buttons.every(button => button.querySelector("svg") !== null)).toBe(true);

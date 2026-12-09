@@ -80,7 +80,7 @@ export function NodeActionToolbar({ runtime, nodeId, presentation }: {
     {presentation.actions.map((action, index) => <Fragment key={action.id}>
       {index > 0 && <span className="node-action-toolbar__separator" />}
       <button type="button" className={`node-action-toolbar__button${action.tone === "primary" ? " is-primary" : ""}`}
-        title={action.label} disabled={!action.enabled} style={{ width: layout.actions[index]!.width }}
+        title={!action.enabled && action.reason ? `${action.label}：${action.reason}` : action.label} disabled={!action.enabled} style={{ width: layout.actions[index]!.width }}
         onClick={() => activateNodeAction({ nodeId, actionId: action.id, menu: false })}>
         {action.icon && <ActionIcon icon={action.icon} />}
         {!action.iconOnly && action.label}

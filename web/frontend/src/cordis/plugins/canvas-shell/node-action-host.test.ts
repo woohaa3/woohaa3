@@ -58,7 +58,7 @@ describe("describeNodeActions（任务 3.1/3.2）", () => {
       ],
       context: CONTEXT
     });
-    expect(result!.presentation.actions).toEqual([{ id: "c", label: "C", enabled: false }]);
+    expect(result!.presentation.actions).toEqual([{ id: "c", label: "C", enabled: false, reason: "未就绪" }]);
   });
 
   it("无动作时返回 null（不绘制横条）", () => {
